@@ -1997,15 +1997,31 @@ class OPNSenseMCPServer {
         }
       ];
 
-      const opnsensePrefixedTools = baseTools
-        .filter(t => !t.name.startsWith('opnsense_'))
-        .map(t => ({
-          ...t,
-          name: `opnsense_${t.name}`
-        }));
+      const prefixes = [
+        'opnsense_',
+        'mcp__opnsense_mcp_server_',
+        'mcp__opnsense_mcp_server__',
+        'opnsense_mcp_server_'
+      ];
+
+      const allTools = [...baseTools];
+      const seenNames = new Set(baseTools.map(t => t.name));
+
+      for (const prefix of prefixes) {
+        for (const t of baseTools) {
+          const aliasName = `${prefix}${t.name}`;
+          if (!seenNames.has(aliasName)) {
+            seenNames.add(aliasName);
+            allTools.push({
+              ...t,
+              name: aliasName
+            });
+          }
+        }
+      }
 
       return {
-        tools: [...baseTools, ...opnsensePrefixedTools]
+        tools: allTools
       };
     });
 
@@ -2294,11 +2310,35 @@ class OPNSenseMCPServer {
 
     // Handle tool calls
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      let { name, arguments: args } = request.params;
-      
-      // Support opnsense_ prefix alias for all tools
-      if (name.startsWith('opnsense_')) {
-        name = name.slice(9);
+      let { name, arguments: rawArgs } = request.params;
+      let args: any = rawArgs;
+
+      // Handle positional dict argument wrapping (e.g. args = { '0': { ip: ... } } or args = { args: [{ ip: ... }] })
+      if (args && typeof args === 'object') {
+        if (args['0'] && typeof args['0'] === 'object') {
+          args = { ...args['0'], ...args };
+        } else if (Array.isArray(args.args) && args.args[0] && typeof args.args[0] === 'object') {
+          args = { ...args.args[0], ...args };
+        } else if (args.input && typeof args.input === 'object') {
+          args = { ...args.input, ...args };
+        } else if (args.params && typeof args.params === 'object') {
+          args = { ...args.params, ...args };
+        }
+      }
+
+      // Strip known prefixes
+      const prefixes = [
+        'mcp__opnsense_mcp_server__',
+        'mcp__opnsense_mcp_server_',
+        'opnsense_mcp_server_',
+        'opnsense_',
+        'mcp__'
+      ];
+      for (const prefix of prefixes) {
+        if (name.startsWith(prefix)) {
+          name = name.slice(prefix.length);
+          break;
+        }
       }
 
       // Route IaC tools
