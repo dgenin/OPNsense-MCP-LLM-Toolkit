@@ -31,6 +31,7 @@ import { BackupManager } from './resources/backup/manager.js';
 import { MCPCacheManager } from './cache/manager.js';
 import { DhcpLeaseResource } from './resources/services/dhcp/leases.js';
 import { DnsBlocklistResource } from './resources/services/dns/blocklist.js';
+import { DnsOverrideResource } from './resources/services/dns/overrides.js';
 import { HAProxyResource } from './resources/services/haproxy/index.js';
 import { MacroRecorder } from './macro/index.js';
 import { ArpTableResource } from './resources/network/arp.js';
@@ -68,6 +69,7 @@ class OPNSenseMCPServer {
   private cacheManager: MCPCacheManager | null = null;
   private dhcpResource: DhcpLeaseResource | null = null;
   private dnsBlocklistResource: DnsBlocklistResource | null = null;
+  private dnsOverrideResource: DnsOverrideResource | null = null;
   private haproxyResource: HAProxyResource | null = null;
   private macroRecorder: MacroRecorder | null = null;
   private arpResource: ArpTableResource | null = null;
@@ -123,7 +125,7 @@ class OPNSenseMCPServer {
         host: this.formatHostUrl(process.env.OPNSENSE_HOST),
         apiKey: process.env.OPNSENSE_API_KEY,
         apiSecret: process.env.OPNSENSE_API_SECRET,
-        verifySsl: process.env.OPNSENSE_VERIFY_SSL !== 'false'
+        verifySsl: process.env.OPNSENSE_VERIFY_SSL !== 'false' && process.env.OPNSENSE_SSL_VERIFY !== 'false'
       });
 
       // Create API client
@@ -149,6 +151,7 @@ class OPNSenseMCPServer {
       this.natResource = new NATResource(this.client);
       this.dhcpResource = new DhcpLeaseResource(this.client);
       this.dnsBlocklistResource = new DnsBlocklistResource(this.client);
+      this.dnsOverrideResource = new DnsOverrideResource(this.client);
       this.haproxyResource = new HAProxyResource(this.client);
       this.arpResource = new ArpTableResource(this.client);
       this.systemSettingsResource = new SystemSettingsResource(this.client);
@@ -764,6 +767,136 @@ class OPNSenseMCPServer {
               }
             },
             required: ['uuid']
+          }
+        },
+
+        // DNS Host Overrides (A/AAAA Records)
+        {
+          name: 'list_dns_host_overrides',
+          description: 'List all DNS host overrides (custom A/AAAA records for LAN resolution)',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'get_dns_host_override',
+          description: 'Get DNS host override details by UUID, hostname, or IP',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'UUID, hostname, or IP address to look up' },
+              uuid: { type: 'string', description: 'UUID of the host override' },
+              hostname: { type: 'string', description: 'Hostname to look up (e.g. vault)' },
+              ip: { type: 'string', description: 'Target IP address to look up' }
+            }
+          }
+        },
+        {
+          name: 'create_dns_host_override',
+          description: 'Create a DNS host override (A/AAAA record for local LAN resolution)',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              hostname: { type: 'string', description: 'Hostname to resolve (e.g. vault, printer, nas)' },
+              ip: { type: 'string', description: 'Target IP address (e.g. 192.168.0.50)' },
+              domain: { type: 'string', description: 'Domain suffix (optional, e.g. local, home.arpa, internal)' },
+              description: { type: 'string', description: 'Optional description or notes' },
+              aliases: { type: 'string', description: 'Optional CNAME alias names' }
+            },
+            required: ['hostname', 'ip']
+          }
+        },
+        {
+          name: 'update_dns_host_override',
+          description: 'Update an existing DNS host override',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              uuid: { type: 'string', description: 'UUID of the host override to update' },
+              hostname: { type: 'string', description: 'Updated hostname' },
+              ip: { type: 'string', description: 'Updated IP address' },
+              domain: { type: 'string', description: 'Updated domain suffix' },
+              description: { type: 'string', description: 'Updated description' },
+              aliases: { type: 'string', description: 'Updated aliases' }
+            },
+            required: ['uuid']
+          }
+        },
+        {
+          name: 'delete_dns_host_override',
+          description: 'Delete a DNS host override by UUID, hostname, or IP',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'UUID, hostname, or IP to delete' },
+              uuid: { type: 'string', description: 'UUID of the host override to delete' },
+              hostname: { type: 'string', description: 'Hostname to delete (if UUID not known)' },
+              ip: { type: 'string', description: 'IP address to delete (if UUID not known)' }
+            }
+          }
+        },
+
+        // DNS Domain Overrides (Conditional Forwarding)
+        {
+          name: 'list_dns_domain_overrides',
+          description: 'List all DNS domain overrides (conditional forwarders for specific domains)',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'get_dns_domain_override',
+          description: 'Get DNS domain override details by UUID or domain name',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'UUID or domain name to look up' },
+              uuid: { type: 'string', description: 'UUID of the domain override' },
+              domain: { type: 'string', description: 'Domain name to look up (e.g. corp.internal)' }
+            }
+          }
+        },
+        {
+          name: 'create_dns_domain_override',
+          description: 'Create a DNS domain override (forward queries for a domain to a dedicated DNS server)',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              domain: { type: 'string', description: 'Domain name to forward (e.g. corp.internal, lab.local)' },
+              server: { type: 'string', description: 'IP address of the authoritative DNS server for this domain' },
+              port: { type: 'string', description: 'Port of the target DNS server (default 53)' },
+              description: { type: 'string', description: 'Optional description' }
+            },
+            required: ['domain', 'server']
+          }
+        },
+        {
+          name: 'update_dns_domain_override',
+          description: 'Update an existing DNS domain override',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              uuid: { type: 'string', description: 'UUID of the domain override to update' },
+              domain: { type: 'string', description: 'Updated domain name' },
+              server: { type: 'string', description: 'Updated DNS server IP' },
+              port: { type: 'string', description: 'Updated port' },
+              description: { type: 'string', description: 'Updated description' }
+            },
+            required: ['uuid']
+          }
+        },
+        {
+          name: 'delete_dns_domain_override',
+          description: 'Delete a DNS domain override by UUID or domain name',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'UUID or domain name to delete' },
+              uuid: { type: 'string', description: 'UUID of the domain override to delete' },
+              domain: { type: 'string', description: 'Domain name to delete (if UUID not known)' }
+            }
           }
         },
 
@@ -2372,6 +2505,7 @@ class OPNSenseMCPServer {
               this.natResource = new NATResource(this.client);
               this.dhcpResource = new DhcpLeaseResource(this.client);
               this.dnsBlocklistResource = new DnsBlocklistResource(this.client);
+              this.dnsOverrideResource = new DnsOverrideResource(this.client);
               this.haproxyResource = new HAProxyResource(this.client);
               this.arpResource = new ArpTableResource(this.client);
               
@@ -3688,6 +3822,348 @@ class OPNSenseMCPServer {
             throw new McpError(
               ErrorCode.InvalidRequest,
               error.message
+            );
+          }
+        }
+
+        // DNS Host Overrides (A/AAAA Records)
+        case 'list_dns_host_overrides': {
+          await this.ensureInitialized();
+          try {
+            const overrides = await this.dnsOverrideResource!.listHostOverrides();
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(overrides, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to list DNS host overrides: ${error.message}`
+            );
+          }
+        }
+
+        case 'get_dns_host_override': {
+          await this.ensureInitialized();
+          const query = (args?.query || args?.uuid || args?.hostname || args?.ip) as string;
+          if (!query) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'At least one identifier (query, uuid, hostname, or ip) is required'
+            );
+          }
+          try {
+            const override = await this.dnsOverrideResource!.getHostOverride(query);
+            if (!override) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                `DNS host override matching "${query}" not found`
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(override, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to get DNS host override: ${error.message}`
+            );
+          }
+        }
+
+        case 'create_dns_host_override': {
+          await this.ensureInitialized();
+          if (!args?.hostname || !args?.ip) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'Both hostname and ip are required to create a DNS host override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.createHostOverride({
+              hostname: args.hostname as string,
+              ip: args.ip as string,
+              domain: args.domain as string | undefined,
+              description: args.description as string | undefined,
+              aliases: args.aliases as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to create DNS host override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS host override created successfully',
+                  uuid: result.uuid,
+                  hostname: args.hostname,
+                  domain: args.domain,
+                  ip: args.ip
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to create DNS host override: ${error.message}`
+            );
+          }
+        }
+
+        case 'update_dns_host_override': {
+          await this.ensureInitialized();
+          if (!args?.uuid) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'UUID is required to update a DNS host override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.updateHostOverride(args.uuid as string, {
+              hostname: args.hostname as string | undefined,
+              ip: args.ip as string | undefined,
+              domain: args.domain as string | undefined,
+              description: args.description as string | undefined,
+              aliases: args.aliases as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to update DNS host override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS host override updated successfully',
+                  uuid: args.uuid
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to update DNS host override: ${error.message}`
+            );
+          }
+        }
+
+        case 'delete_dns_host_override': {
+          await this.ensureInitialized();
+          const target = (args?.query || args?.uuid || args?.hostname || args?.ip) as string;
+          if (!target) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'At least one identifier (query, uuid, hostname, or ip) is required to delete a DNS host override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.deleteHostOverride(target);
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to delete DNS host override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS host override deleted successfully',
+                  target
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to delete DNS host override: ${error.message}`
+            );
+          }
+        }
+
+        // DNS Domain Overrides (Conditional Forwarding)
+        case 'list_dns_domain_overrides': {
+          await this.ensureInitialized();
+          try {
+            const overrides = await this.dnsOverrideResource!.listDomainOverrides();
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(overrides, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to list DNS domain overrides: ${error.message}`
+            );
+          }
+        }
+
+        case 'get_dns_domain_override': {
+          await this.ensureInitialized();
+          const query = (args?.query || args?.uuid || args?.domain) as string;
+          if (!query) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'At least one identifier (query, uuid, or domain) is required'
+            );
+          }
+          try {
+            const override = await this.dnsOverrideResource!.getDomainOverride(query);
+            if (!override) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                `DNS domain override matching "${query}" not found`
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(override, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to get DNS domain override: ${error.message}`
+            );
+          }
+        }
+
+        case 'create_dns_domain_override': {
+          await this.ensureInitialized();
+          const server = (args?.server || args?.ip) as string;
+          if (!args?.domain || !server) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'Both domain and server (or ip) are required to create a DNS domain override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.createDomainOverride({
+              domain: args.domain as string,
+              server,
+              port: args.port as string | undefined,
+              description: args.description as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to create DNS domain override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS domain override created successfully',
+                  uuid: result.uuid,
+                  domain: args.domain,
+                  server
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to create DNS domain override: ${error.message}`
+            );
+          }
+        }
+
+        case 'update_dns_domain_override': {
+          await this.ensureInitialized();
+          if (!args?.uuid) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'UUID is required to update a DNS domain override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.updateDomainOverride(args.uuid as string, {
+              domain: args.domain as string | undefined,
+              server: (args.server || args.ip) as string | undefined,
+              port: args.port as string | undefined,
+              description: args.description as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to update DNS domain override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS domain override updated successfully',
+                  uuid: args.uuid
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to update DNS domain override: ${error.message}`
+            );
+          }
+        }
+
+        case 'delete_dns_domain_override': {
+          await this.ensureInitialized();
+          const target = (args?.query || args?.uuid || args?.domain) as string;
+          if (!target) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'At least one identifier (query, uuid, or domain) is required to delete a DNS domain override'
+            );
+          }
+          try {
+            const result = await this.dnsOverrideResource!.deleteDomainOverride(target);
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to delete DNS domain override'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'DNS domain override deleted successfully',
+                  target
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to delete DNS domain override: ${error.message}`
             );
           }
         }
