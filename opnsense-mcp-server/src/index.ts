@@ -509,6 +509,72 @@ class OPNSenseMCPServer {
           }
         },
 
+        // Static DHCP Lease Management Tools
+        {
+          name: 'list_static_leases',
+          description: 'List all static DHCP leases (host reservations)',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'get_static_lease',
+          description: 'Get static DHCP lease details by UUID, IP, MAC, or hostname',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              uuid: { type: 'string', description: 'UUID of the static lease' },
+              ip: { type: 'string', description: 'IP address to look up (if uuid not specified)' },
+              mac: { type: 'string', description: 'MAC address to look up (if uuid not specified)' },
+              hostname: { type: 'string', description: 'Hostname to look up (if uuid not specified)' }
+            }
+          }
+        },
+        {
+          name: 'create_static_lease',
+          description: 'Create a new static DHCP lease (host reservation)',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              ip: { type: 'string', description: 'Static IP address (e.g. 192.168.0.50)' },
+              mac: { type: 'string', description: 'MAC address (e.g. 00:11:22:33:44:55)' },
+              hostname: { type: 'string', description: 'Hostname for the device' },
+              description: { type: 'string', description: 'Description or notes for the reservation' },
+              domain: { type: 'string', description: 'Domain name (optional)' }
+            },
+            required: ['ip', 'mac']
+          }
+        },
+        {
+          name: 'update_static_lease',
+          description: 'Update an existing static DHCP lease',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              uuid: { type: 'string', description: 'UUID of the static lease to update' },
+              ip: { type: 'string', description: 'Updated IP address' },
+              mac: { type: 'string', description: 'Updated MAC address' },
+              hostname: { type: 'string', description: 'Updated device hostname' },
+              description: { type: 'string', description: 'Updated description' },
+              domain: { type: 'string', description: 'Updated domain' }
+            },
+            required: ['uuid']
+          }
+        },
+        {
+          name: 'delete_static_lease',
+          description: 'Delete a static DHCP lease by UUID, IP, or MAC',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              uuid: { type: 'string', description: 'UUID of the static lease to delete' },
+              ip: { type: 'string', description: 'IP address of the static lease to delete (if uuid not known)' },
+              mac: { type: 'string', description: 'MAC address of the static lease to delete (if uuid not known)' }
+            }
+          }
+        },
+
         // ARP Table Management Tools
         {
           name: 'list_arp_entries',
@@ -2976,6 +3042,178 @@ class OPNSenseMCPServer {
             throw new McpError(
               ErrorCode.InternalError,
               `Failed to group devices: ${error.message}`
+            );
+          }
+        }
+
+        // Static DHCP Lease Management
+        case 'list_static_leases': {
+          await this.ensureInitialized();
+          try {
+            const staticLeases = await this.dhcpResource!.listStaticLeases();
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(staticLeases, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to list static leases: ${error.message}`
+            );
+          }
+        }
+
+        case 'get_static_lease': {
+          await this.ensureInitialized();
+          try {
+            const query = (args?.uuid || args?.ip || args?.mac || args?.hostname) as string;
+            if (!query) {
+              throw new McpError(
+                ErrorCode.InvalidParams,
+                'At least one identifier (uuid, ip, mac, or hostname) is required'
+              );
+            }
+            const lease = await this.dhcpResource!.getStaticLease(query);
+            if (!lease) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                `Static lease matching "${query}" not found`
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(lease, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to get static lease: ${error.message}`
+            );
+          }
+        }
+
+        case 'create_static_lease': {
+          await this.ensureInitialized();
+          if (!args?.ip || !args?.mac) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'Both ip and mac are required to create a static lease'
+            );
+          }
+          try {
+            const result = await this.dhcpResource!.createStaticLease({
+              ip: args.ip as string,
+              mac: args.mac as string,
+              hostname: args.hostname as string | undefined,
+              description: args.description as string | undefined,
+              domain: args.domain as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to create static lease'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'Static lease created successfully',
+                  uuid: result.uuid,
+                  ip: args.ip,
+                  mac: args.mac,
+                  hostname: args.hostname
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to create static lease: ${error.message}`
+            );
+          }
+        }
+
+        case 'update_static_lease': {
+          await this.ensureInitialized();
+          if (!args?.uuid) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'Static lease uuid is required for update'
+            );
+          }
+          try {
+            const result = await this.dhcpResource!.updateStaticLease(args.uuid as string, {
+              ip: args.ip as string | undefined,
+              mac: args.mac as string | undefined,
+              hostname: args.hostname as string | undefined,
+              description: args.description as string | undefined,
+              domain: args.domain as string | undefined
+            });
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to update static lease'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'Static lease updated successfully',
+                  uuid: args.uuid
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to update static lease: ${error.message}`
+            );
+          }
+        }
+
+        case 'delete_static_lease': {
+          await this.ensureInitialized();
+          const target = (args?.uuid || args?.ip || args?.mac) as string;
+          if (!target) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'At least one identifier (uuid, ip, or mac) is required to delete a static lease'
+            );
+          }
+          try {
+            const result = await this.dhcpResource!.deleteStaticLease(target);
+            if (!result.success) {
+              throw new McpError(
+                ErrorCode.InvalidRequest,
+                result.message || 'Failed to delete static lease'
+              );
+            }
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'success',
+                  message: result.message || 'Static lease deleted successfully',
+                  target
+                }, null, 2)
+              }]
+            };
+          } catch (error: any) {
+            if (error instanceof McpError) throw error;
+            throw new McpError(
+              ErrorCode.InternalError,
+              `Failed to delete static lease: ${error.message}`
             );
           }
         }

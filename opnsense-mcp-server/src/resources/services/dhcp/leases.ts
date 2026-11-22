@@ -306,6 +306,251 @@ export class DhcpLeaseResource {
   }
 
   /**
+   * List all static DHCP leases (host reservations)
+   */
+  async listStaticLeases(): Promise<DhcpStaticMapping[]> {
+    // 1. Try Dnsmasq searchHost
+    try {
+      const response = await this.client.post('/dnsmasq/settings/searchHost', {
+        current: 1,
+        rowCount: 1000,
+        sort: {},
+        searchPhrase: ''
+      });
+      if (response && response.rows && Array.isArray(response.rows)) {
+        return response.rows.map((r: any) => ({
+          uuid: r.uuid,
+          mac: r.hwaddr || '',
+          ipaddr: r.ip || '',
+          hostname: r.host || '',
+          descr: r.descr || r.comments || '',
+          domain: r.domain || ''
+        }));
+      }
+    } catch (e) {
+      if (this.debugMode) {
+        console.error('[DHCP] Dnsmasq searchHost failed, trying fallback:', e);
+      }
+    }
+
+    // 2. Fallback to legacy ISC DHCP searchStaticMap
+    try {
+      const response = await this.client.post('/dhcpv4/settings/searchStaticMap', {
+        current: 1,
+        rowCount: 1000,
+        sort: {},
+        searchPhrase: ''
+      });
+      if (response && response.rows && Array.isArray(response.rows)) {
+        return response.rows.map((r: any) => ({
+          uuid: r.uuid,
+          mac: r.mac || '',
+          ipaddr: r.ipaddr || '',
+          hostname: r.hostname || '',
+          descr: r.descr || '',
+          domain: r.domain || ''
+        }));
+      }
+    } catch (e) {
+      if (this.debugMode) {
+        console.error('[DHCP] ISC searchStaticMap failed:', e);
+      }
+    }
+
+    return [];
+  }
+
+  /**
+   * Get static DHCP lease by UUID, IP, MAC, or hostname
+   */
+  async getStaticLease(query: string): Promise<DhcpStaticMapping | null> {
+    const all = await this.listStaticLeases();
+    const cleanQuery = query.toLowerCase().replace(/[:-]/g, '');
+
+    const found = all.find(item => 
+      item.uuid === query ||
+      item.ipaddr === query ||
+      item.mac.toLowerCase().replace(/[:-]/g, '') === cleanQuery ||
+      item.hostname?.toLowerCase() === query.toLowerCase()
+    );
+
+    return found || null;
+  }
+
+  /**
+   * Create a new static DHCP lease (host reservation)
+   */
+  async createStaticLease(params: {
+    ip: string;
+    mac: string;
+    hostname?: string;
+    description?: string;
+    domain?: string;
+  }): Promise<{ success: boolean; uuid?: string; message?: string }> {
+    // 1. Try Dnsmasq addHost
+    try {
+      const payload = {
+        host: {
+          host: params.hostname || '',
+          ip: params.ip,
+          hwaddr: params.mac,
+          descr: params.description || '',
+          domain: params.domain || ''
+        }
+      };
+      const res = await this.client.post('/dnsmasq/settings/addHost', payload);
+      if (res && res.result === 'saved') {
+        await this.reconfigureDhcp();
+        return { success: true, uuid: res.uuid, message: 'Static lease created successfully' };
+      }
+      if (res && res.validations) {
+        const errors = Object.values(res.validations).join(', ');
+        return { success: false, message: `Validation failed: ${errors}` };
+      }
+    } catch (dnsmasqError: any) {
+      if (this.debugMode) {
+        console.error('[DHCP] Dnsmasq addHost failed, trying ISC DHCP:', dnsmasqError);
+      }
+      // 2. Fallback to ISC DHCP addStaticMap
+      try {
+        const payload = {
+          staticmap: {
+            ipaddr: params.ip,
+            mac: params.mac,
+            hostname: params.hostname || '',
+            descr: params.description || ''
+          }
+        };
+        const res = await this.client.post('/dhcpv4/settings/addStaticMap', payload);
+        if (res && (res.result === 'saved' || res.uuid)) {
+          await this.reconfigureDhcp();
+          return { success: true, uuid: res.uuid, message: 'Static lease created successfully' };
+        }
+      } catch (iscError: any) {
+        throw new Error(`Failed to create static lease: ${dnsmasqError.message || iscError.message}`);
+      }
+    }
+
+    return { success: false, message: 'Failed to create static lease' };
+  }
+
+  /**
+   * Update an existing static DHCP lease
+   */
+  async updateStaticLease(
+    uuid: string,
+    params: {
+      ip?: string;
+      mac?: string;
+      hostname?: string;
+      description?: string;
+      domain?: string;
+    }
+  ): Promise<{ success: boolean; message?: string }> {
+    const existing = await this.getStaticLease(uuid);
+    if (!existing) {
+      throw new Error(`Static lease with UUID ${uuid} not found`);
+    }
+
+    const hostPayload = {
+      host: {
+        host: params.hostname !== undefined ? params.hostname : existing.hostname || '',
+        ip: params.ip !== undefined ? params.ip : existing.ipaddr,
+        hwaddr: params.mac !== undefined ? params.mac : existing.mac,
+        descr: params.description !== undefined ? params.description : existing.descr || '',
+        domain: params.domain !== undefined ? params.domain : existing.domain || ''
+      }
+    };
+
+    // 1. Try Dnsmasq setHost
+    try {
+      const res = await this.client.post(`/dnsmasq/settings/setHost/${uuid}`, hostPayload);
+      if (res && res.result === 'saved') {
+        await this.reconfigureDhcp();
+        return { success: true, message: 'Static lease updated successfully' };
+      }
+      if (res && res.validations) {
+        const errors = Object.values(res.validations).join(', ');
+        return { success: false, message: `Validation failed: ${errors}` };
+      }
+    } catch (dnsmasqError: any) {
+      // 2. Fallback to ISC DHCP setStaticMap
+      try {
+        const iscPayload = {
+          staticmap: {
+            ipaddr: params.ip !== undefined ? params.ip : existing.ipaddr,
+            mac: params.mac !== undefined ? params.mac : existing.mac,
+            hostname: params.hostname !== undefined ? params.hostname : existing.hostname || '',
+            descr: params.description !== undefined ? params.description : existing.descr || ''
+          }
+        };
+        const res = await this.client.post(`/dhcpv4/settings/setStaticMap/${uuid}`, iscPayload);
+        if (res && res.result === 'saved') {
+          await this.reconfigureDhcp();
+          return { success: true, message: 'Static lease updated successfully' };
+        }
+      } catch (iscError: any) {
+        throw new Error(`Failed to update static lease: ${dnsmasqError.message || iscError.message}`);
+      }
+    }
+
+    return { success: false, message: 'Failed to update static lease' };
+  }
+
+  /**
+   * Delete a static DHCP lease
+   */
+  async deleteStaticLease(uuidOrIpOrMac: string): Promise<{ success: boolean; message?: string }> {
+    let targetUuid = uuidOrIpOrMac;
+    
+    // Check if UUID looks like a UUID or need to resolve
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetUuid)) {
+      const found = await this.getStaticLease(uuidOrIpOrMac);
+      if (!found || !found.uuid) {
+        throw new Error(`Static lease matching "${uuidOrIpOrMac}" not found`);
+      }
+      targetUuid = found.uuid;
+    }
+
+    // 1. Try Dnsmasq delHost
+    try {
+      const res = await this.client.post(`/dnsmasq/settings/delHost/${targetUuid}`);
+      if (res && (res.result === 'deleted' || res.status === 'ok')) {
+        await this.reconfigureDhcp();
+        return { success: true, message: 'Static lease deleted successfully' };
+      }
+    } catch (dnsmasqError: any) {
+      // 2. Fallback to ISC DHCP delStaticMap
+      try {
+        const res = await this.client.post(`/dhcpv4/settings/delStaticMap/${targetUuid}`);
+        if (res && (res.result === 'deleted' || res.status === 'ok')) {
+          await this.reconfigureDhcp();
+          return { success: true, message: 'Static lease deleted successfully' };
+        }
+      } catch (iscError: any) {
+        throw new Error(`Failed to delete static lease: ${dnsmasqError.message || iscError.message}`);
+      }
+    }
+
+    return { success: false, message: 'Failed to delete static lease' };
+  }
+
+  /**
+   * Reconfigure DHCP service to apply changes
+   */
+  async reconfigureDhcp(): Promise<void> {
+    try {
+      await this.client.post('/dnsmasq/service/reconfigure');
+    } catch {
+      try {
+        await this.client.post('/dhcpv4/service/reconfigure');
+      } catch {
+        // Ignore if neither reconfigure endpoint succeeds
+      }
+    }
+  }
+
+  /**
    * Debug method to test API endpoints
    */
   async debugApiEndpoints(): Promise<void> {
