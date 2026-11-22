@@ -35,9 +35,16 @@ export class OPNSenseAPIClient {
   }) {
     this.debugMode = config.debugMode || false;
     
+    // OPNsense enforces HTTPS by default. Following HTTP 301 redirects drops Basic Auth in Axios,
+    // which leads to receiving an HTML login page instead of API JSON.
+    let host = this.config.host;
+    if (host.startsWith('http://') && this.config.verifySsl === false) {
+      host = host.replace('http://', 'https://');
+    }
+
     // Create axios instance with proper configuration
     this.axios = axios.create({
-      baseURL: `${this.config.host}/api`,
+      baseURL: `${host}/api`,
       auth: {
         username: this.config.apiKey,
         password: this.config.apiSecret

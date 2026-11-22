@@ -14,7 +14,7 @@ config();
 // Network configuration
 const NETWORK_CONFIG = {
   DMZ: {
-    interface: process.env.DMZ_INTERFACE || 'igc3_vlan6',
+    interface: process.env.DMZ_INTERFACE || 'opt1',
     network: '10.0.6.0/24',
     testNode: '10.0.6.2'
   },

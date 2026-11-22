@@ -81,6 +81,31 @@ export class FirewallRuleResource {
   }
 
   /**
+   * Helper to format raw OPNsense rule data into a clean FirewallRule
+   */
+  private formatRule(uuid: string, rule: any): FirewallRule {
+    return {
+      uuid,
+      enabled: typeof rule.enabled === 'string' ? rule.enabled : (rule.enabled ? '1' : '0'),
+      sequence: rule.sequence,
+      action: this.extractSelectedValue(rule.action) || (typeof rule.action === 'string' ? rule.action : 'block'),
+      quick: typeof rule.quick === 'string' ? rule.quick : (rule.quick !== undefined ? String(rule.quick) : '1'),
+      interface: this.extractSelectedValue(rule.interface) || (typeof rule.interface === 'string' ? rule.interface : ''),
+      direction: this.extractSelectedValue(rule.direction) || (typeof rule.direction === 'string' ? rule.direction : 'in'),
+      ipprotocol: this.extractSelectedValue(rule.ipprotocol) || (typeof rule.ipprotocol === 'string' ? rule.ipprotocol : 'inet'),
+      protocol: this.extractSelectedValue(rule.protocol) || (typeof rule.protocol === 'string' ? rule.protocol : 'any'),
+      source_net: typeof rule.source_net === 'string' ? rule.source_net : (rule.source_net?.network || 'any'),
+      source_port: typeof rule.source_port === 'string' ? rule.source_port : '',
+      destination_net: typeof rule.destination_net === 'string' ? rule.destination_net : (rule.destination_net?.network || 'any'),
+      destination_port: typeof rule.destination_port === 'string' ? rule.destination_port : '',
+      gateway: this.extractSelectedValue(rule.gateway) || (typeof rule.gateway === 'string' ? rule.gateway : ''),
+      log: typeof rule.log === 'string' ? rule.log : (rule.log ? '1' : '0'),
+      description: typeof rule.description === 'string' ? rule.description : '',
+      category: this.extractSelectedValue(rule.categories || rule.category) || (typeof rule.category === 'string' ? rule.category : '')
+    };
+  }
+
+  /**
    * Get a specific firewall rule by UUID
    */
   async get(uuid: string): Promise<FirewallRule | null> {
@@ -91,10 +116,11 @@ export class FirewallRuleResource {
     try {
       const response = await this.client.get(`/firewall/filter/getRule/${uuid}`);
       if (response?.rule) {
+        const formatted = this.formatRule(uuid, response.rule);
         if (this.debugMode) {
-          console.log(`[FirewallRuleResource] Rule ${uuid} found:`, response.rule);
+          console.log(`[FirewallRuleResource] Rule ${uuid} found:`, formatted);
         }
-        return { uuid, ...response.rule };
+        return formatted;
       }
     } catch (error) {
       console.warn(`Could not get rule ${uuid}:`, error);
@@ -135,26 +161,7 @@ export class FirewallRuleResource {
         // Convert object with UUIDs as keys to array
         if (typeof rulesObj === 'object' && !Array.isArray(rulesObj)) {
           const rulesArray = Object.entries(rulesObj).map(([uuid, rule]: [string, any]) => {
-            // Extract simplified rule data from the complex structure
-            return {
-              uuid,
-              enabled: rule.enabled || '0',
-              sequence: rule.sequence,
-              action: this.extractSelectedValue(rule.action) || 'block',
-              quick: rule.quick || '1',
-              interface: this.extractSelectedValue(rule.interface) || '',
-              direction: this.extractSelectedValue(rule.direction) || 'in',
-              ipprotocol: this.extractSelectedValue(rule.ipprotocol) || 'inet',
-              protocol: this.extractSelectedValue(rule.protocol) || 'any',
-              source_net: rule.source_net || 'any',
-              source_port: rule.source_port || '',
-              destination_net: rule.destination_net || 'any',
-              destination_port: rule.destination_port || '',
-              gateway: this.extractSelectedValue(rule.gateway) || '',
-              log: rule.log || '0',
-              description: rule.description || '',
-              category: this.extractSelectedValue(rule.categories) || ''
-            };
+            return this.formatRule(uuid, rule);
           });
           
           if (this.debugMode) {
@@ -209,12 +216,12 @@ export class FirewallRuleResource {
    */
   private extractSelectedValue(optionObj: any): string {
     if (!optionObj || typeof optionObj !== 'object') {
-      return optionObj || '';
+      return typeof optionObj === 'string' ? optionObj : '';
     }
     
     // Find the selected option
     for (const [key, value] of Object.entries(optionObj)) {
-      if (value && typeof value === 'object' && (value as any).selected === 1) {
+      if (value && typeof value === 'object' && ((value as any).selected === 1 || (value as any).selected === '1' || (value as any).selected === true)) {
         return key;
       }
     }
@@ -241,8 +248,9 @@ export class FirewallRuleResource {
     try {
       // Get available options including interfaces
       const options = await this.client.get('/firewall/filter/getRule');
-      if (options?.rule?.interface?.values) {
-        this.interfaceMapper = new InterfaceMapper(options.rule.interface.values);
+      const ifaceOptions = options?.rule?.interface?.values || options?.rule?.interface;
+      if (ifaceOptions && typeof ifaceOptions === 'object') {
+        this.interfaceMapper = new InterfaceMapper(ifaceOptions);
         this.interfacesLoaded = true;
       }
     } catch (error) {
@@ -284,6 +292,17 @@ export class FirewallRuleResource {
       throw new Error(`Invalid rule: ${errors.join(', ')}`);
     }
 
+    // Sanitize destination port if comma-separated (e.g. 111,2049 -> 111-2049)
+    let destPort = mappedRule.destination_port || '';
+    if (destPort.includes(',')) {
+      const parts = destPort.split(',').map(p => p.trim());
+      if (parts.length === 2 && !isNaN(Number(parts[0])) && !isNaN(Number(parts[1]))) {
+        destPort = `${parts[0]}-${parts[1]}`;
+      } else {
+        destPort = parts[0];
+      }
+    }
+
     // Prepare rule data with defaults
     const ruleData = {
       enabled: mappedRule.enabled || '1',
@@ -296,7 +315,7 @@ export class FirewallRuleResource {
       source_net: mappedRule.source_net,
       source_port: mappedRule.source_port || '',
       destination_net: mappedRule.destination_net,
-      destination_port: mappedRule.destination_port || '',
+      destination_port: destPort,
       gateway: mappedRule.gateway || '',
       log: mappedRule.log || '0',
       description: mappedRule.description || '',
@@ -375,15 +394,45 @@ export class FirewallRuleResource {
       throw new Error(`Firewall rule ${uuid} not found`);
     }
 
+    await this.ensureInterfacesLoaded();
+    const targetInterface = updates.interface ? this.interfaceMapper.mapInterface(updates.interface) : existing.interface;
+    const targetProtocol = updates.protocol ? InterfaceMapper.mapProtocol(updates.protocol) : existing.protocol;
+
+    let destPort = updates.destination_port !== undefined ? updates.destination_port : existing.destination_port;
+    if (destPort && destPort.includes(',')) {
+      const parts = destPort.split(',').map(p => p.trim());
+      if (parts.length === 2 && !isNaN(Number(parts[0])) && !isNaN(Number(parts[1]))) {
+        destPort = `${parts[0]}-${parts[1]}`;
+      } else {
+        destPort = parts[0];
+      }
+    }
+
     const updatedRule = {
-      ...existing,
-      ...updates,
-      uuid: undefined // Remove UUID from data
+      enabled: updates.enabled !== undefined ? updates.enabled : existing.enabled,
+      action: updates.action !== undefined ? updates.action : existing.action,
+      quick: updates.quick !== undefined ? updates.quick : existing.quick,
+      interface: targetInterface,
+      direction: updates.direction !== undefined ? updates.direction : existing.direction,
+      ipprotocol: updates.ipprotocol !== undefined ? updates.ipprotocol : existing.ipprotocol,
+      protocol: targetProtocol,
+      source_net: updates.source_net !== undefined ? updates.source_net : existing.source_net,
+      source_port: updates.source_port !== undefined ? updates.source_port : existing.source_port,
+      destination_net: updates.destination_net !== undefined ? updates.destination_net : existing.destination_net,
+      destination_port: destPort,
+      gateway: updates.gateway !== undefined ? updates.gateway : existing.gateway,
+      log: updates.log !== undefined ? updates.log : existing.log,
+      description: updates.description !== undefined ? updates.description : existing.description,
+      category: updates.category !== undefined ? updates.category : existing.category
     };
 
-    await this.client.post(`/firewall/filter/setRule/${uuid}`, { rule: updatedRule });
-    await this.applyChanges();
-    return true;
+    const response = await this.client.post(`/firewall/filter/setRule/${uuid}`, { rule: updatedRule });
+    if (response?.result === 'saved' || response?.result === 'ok') {
+      this.rulesCache.set(uuid, { uuid, ...updatedRule });
+      await this.applyChanges();
+      return true;
+    }
+    throw new Error(`Failed to update rule ${uuid}`);
   }
 
   /**
@@ -392,6 +441,7 @@ export class FirewallRuleResource {
   async delete(uuid: string): Promise<boolean> {
     const response = await this.client.post(`/firewall/filter/delRule/${uuid}`);
     if (response.result === 'deleted') {
+      this.rulesCache.delete(uuid);
       await this.applyChanges();
       return true;
     }
@@ -430,28 +480,19 @@ export class FirewallRuleResource {
       // Add a delay to allow changes to propagate
       await new Promise(resolve => setTimeout(resolve, 500));
       
-      // Save and reconfigure to ensure persistence
-      // OPNsense requires both apply and reconfigure for full persistence
+      // Save and reconfigure to ensure persistence if endpoints exist
       try {
-        // Try to reconfigure the filter service
-        const reconfigureResponse = await this.client.post('/firewall/filter/reconfigure');
-        console.log('Firewall filter reconfigured:', reconfigureResponse);
+        await this.client.post('/firewall/filter/reconfigure');
       } catch (reconfigError) {
-        if (this.debugMode) {
-          console.log('[FirewallRuleResource] reconfigure failed, trying savepoint:', reconfigError);
-        }
-        
-        // If reconfigure fails, try the savepoint approach
         try {
-          const savepointResponse = await this.client.post('/firewall/filter/savepoint');
-          console.log('Firewall configuration saved via savepoint:', savepointResponse);
+          await this.client.post('/firewall/filter/savepoint');
         } catch (savepointError) {
-          console.warn('Could not save firewall configuration:', savepointError);
+          // Endpoints may not exist depending on OPNsense version
         }
       }
       
       // Additional delay for the reconfiguration to complete
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, 500));
       
       return applyResponse;
     } catch (error) {
@@ -502,18 +543,30 @@ export class FirewallRuleResource {
   }
 
   /**
+   * Get InterfaceMapper instance
+   */
+  getInterfaceMapper(): InterfaceMapper {
+    return this.interfaceMapper;
+  }
+
+  /**
    * Debug method to discover valid interface names
    */
   async debugInterfaces(): Promise<void> {
     console.log('\n[FirewallRuleResource] Discovering interfaces...');
     
     try {
+      // Ensure interfaces are loaded
+      await this.ensureInterfacesLoaded();
+
       // Method 1: Get from rule options
       const options = await this.getOptions();
-      if (options?.interface?.values) {
+      const ifaceOptions = options?.interface?.values || options?.interface;
+      if (ifaceOptions && typeof ifaceOptions === 'object') {
         console.log('\nAvailable interfaces from getRule:');
-        Object.entries(options.interface.values).forEach(([key, value]: [string, any]) => {
-          console.log(`  ${key}: ${value.value}`);
+        Object.entries(ifaceOptions).forEach(([key, value]: [string, any]) => {
+          const val = typeof value === 'object' && value !== null ? (value.value || JSON.stringify(value)) : value;
+          console.log(`  ${key}: ${val}`);
         });
       }
       
@@ -645,7 +698,7 @@ export class FirewallRuleResource {
           protocol: 'tcp',
           source_net: 'any',
           destination_net: params.destination || 'any',
-          destination_port: '80,443',
+          destination_port: '80-443',
           description: params.description || 'Allow HTTP/HTTPS traffic'
         };
 
@@ -700,7 +753,7 @@ export class FirewallRuleResource {
           protocol: 'tcp',
           source_net: params.source || '10.0.6.0/24',
           destination_net: params.destination || '10.0.0.14',
-          destination_port: '111,2049',
+          destination_port: '2049',
           description: params.description || 'Allow NFS TCP traffic (RPC portmapper and NFS)'
         };
 
@@ -714,7 +767,7 @@ export class FirewallRuleResource {
           protocol: 'udp',
           source_net: params.source || '10.0.6.0/24',
           destination_net: params.destination || '10.0.0.14',
-          destination_port: '111,2049',
+          destination_port: '2049',
           description: params.description || 'Allow NFS UDP traffic (RPC portmapper and NFS)'
         };
 

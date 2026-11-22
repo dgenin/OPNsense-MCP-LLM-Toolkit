@@ -215,8 +215,8 @@ class OPNSenseMCPServer {
 
   private setupHandlers() {
     // List available tools
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+      const baseTools = [
         // Configuration tool
         {
           name: 'configure',
@@ -1929,8 +1929,19 @@ class OPNSenseMCPServer {
             required: ['alias', 'entry']
           }
         }
-      ]
-    }));
+      ];
+
+      const opnsensePrefixedTools = baseTools
+        .filter(t => !t.name.startsWith('opnsense_'))
+        .map(t => ({
+          ...t,
+          name: `opnsense_${t.name}`
+        }));
+
+      return {
+        tools: [...baseTools, ...opnsensePrefixedTools]
+      };
+    });
 
     // List available resources
     this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({
@@ -2217,8 +2228,13 @@ class OPNSenseMCPServer {
 
     // Handle tool calls
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const { name, arguments: args } = request.params;
+      let { name, arguments: args } = request.params;
       
+      // Support opnsense_ prefix alias for all tools
+      if (name.startsWith('opnsense_')) {
+        name = name.slice(9);
+      }
+
       // Route IaC tools
       if (name.startsWith('iac_')) {
         if (!this.iacEnabled) {

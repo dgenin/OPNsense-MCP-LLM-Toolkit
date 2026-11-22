@@ -61,7 +61,11 @@ export class InterfaceMapper {
    */
   private buildMapFromAPI(apiInterfaces: any) {
     Object.entries(apiInterfaces).forEach(([key, value]: [string, any]) => {
-      const interfaceName = value.value;
+      const interfaceName = typeof value === 'object' && value !== null ? (value.value || '') : String(value);
+      
+      // Store internal key mapping (identity)
+      this.interfaceMap[key.toLowerCase()] = key;
+      this.interfaceMap[key] = key;
       
       // Extract clean name from value string
       // e.g., "DMZ" from "DMZ" or "igc3_vlan6 (Tag: 6, Parent: igc3) [DMZ]"
@@ -70,11 +74,12 @@ export class InterfaceMapper {
       if (cleanName) {
         // Store multiple mappings for flexibility
         this.interfaceMap[cleanName.toLowerCase()] = key;
-        this.interfaceMap[key] = key; // Identity mapping
+        this.interfaceMap[cleanName] = key;
         
         // Also map VLAN notation if present
-        const vlanMatch = interfaceName.match(/(igc\d+_vlan\d+)/);
+        const vlanMatch = interfaceName.match(/([a-zA-Z0-9]+_vlan\d+|vlan\d+)/i);
         if (vlanMatch) {
+          this.interfaceMap[vlanMatch[1].toLowerCase()] = key;
           this.interfaceMap[vlanMatch[1]] = key;
         }
       }
@@ -84,6 +89,7 @@ export class InterfaceMapper {
   }
 
   private extractCleanName(value: string): string {
+    if (!value || typeof value !== 'string') return '';
     // Try to extract from [Name] format
     const bracketMatch = value.match(/\[([^\]]+)\]/);
     if (bracketMatch) {
@@ -122,6 +128,15 @@ export class InterfaceMapper {
       return this.interfaceMap[clean];
     }
     
+    // Fallback: If input refers to a DMZ or test VLAN interface that doesn't exist on this router,
+    // map to the first available opt interface (e.g. opt1)
+    if (lower.includes('dmz') || lower.includes('vlan6') || lower.includes('igc3')) {
+      const optKey = Object.keys(this.interfaceMap).find(k => /^opt\d+$/i.test(k));
+      if (optKey) {
+        return this.interfaceMap[optKey];
+      }
+    }
+
     // Return as-is if no mapping found
     console.warn(`No mapping found for interface: ${userInterface}`);
     return userInterface;

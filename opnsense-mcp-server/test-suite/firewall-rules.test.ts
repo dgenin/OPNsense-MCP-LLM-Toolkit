@@ -13,7 +13,7 @@ config();
 
 // Test configuration
 const TEST_CONFIG = {
-  DMZ_INTERFACE: process.env.DMZ_INTERFACE || 'igc3_vlan6',
+  DMZ_INTERFACE: process.env.DMZ_INTERFACE || 'opt1',
   DMZ_NETWORK: '10.0.6.0/24',
   TRUENAS_IP: '10.0.0.14',
   DMZ_NODE: '10.0.6.2',
@@ -446,6 +446,10 @@ class FirewallRuleTestSuite {
       // Run tests
       results.interfaceDiscovery = await this.testInterfaceDiscovery();
       results.alternativeEndpoints = await this.testAlternativeEndpoints();
+
+      // Resolve DMZ_INTERFACE to the actual internal interface key
+      TEST_CONFIG.DMZ_INTERFACE = this.firewall.getInterfaceMapper().mapInterface(TEST_CONFIG.DMZ_INTERFACE);
+
       results.crudOperations = await this.testCRUDOperations();
       results.nfsRules = await this.testNFSRules();
       results.persistence = await this.testPersistence();

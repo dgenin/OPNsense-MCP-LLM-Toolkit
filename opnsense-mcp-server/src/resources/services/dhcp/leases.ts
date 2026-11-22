@@ -60,8 +60,8 @@ export class DhcpLeaseResource {
       hostname: rawLease.hostname || rawLease.host || rawLease.name || '',
       descr: rawLease.descr || rawLease.description || rawLease.man || '',
       starts: rawLease.starts || rawLease.start || rawLease.startTime || '',
-      ends: rawLease.ends || rawLease.end || rawLease.endTime || '',
-      state: rawLease.state || rawLease.status || 'unknown',
+      ends: rawLease.ends || rawLease.end || rawLease.endTime || (rawLease.expire ? new Date(rawLease.expire * 1000).toISOString() : ''),
+      state: rawLease.state || rawLease.status || rawLease.lease_type || 'active',
       act: rawLease.act || rawLease.action || '',
       wstatus: rawLease.wstatus || rawLease.status || '',
       if: rawLease.if || rawLease.interface || rawLease.intf || ''
@@ -69,71 +69,54 @@ export class DhcpLeaseResource {
   }
 
   /**
-   * List all DHCP leases with improved error handling
+   * List all DHCP leases with improved error handling across Dnsmasq, Kea, and ISC DHCP
    */
   async listLeases(): Promise<DhcpLease[]> {
-    try {
-      if (this.debugMode) {
-        console.log('[DHCP] Calling searchLease endpoint...');
-      }
+    const candidateEndpoints = [
+      { method: 'GET', path: '/dnsmasq/leases/search' },
+      { method: 'POST', path: '/dnsmasq/leases/search', data: { current: 1, rowCount: 1000, sort: {}, searchPhrase: '' } },
+      { method: 'GET', path: '/kea/leases4/search' },
+      { method: 'POST', path: '/kea/leases4/search', data: { current: 1, rowCount: 1000, sort: {}, searchPhrase: '' } },
+      { method: 'POST', path: '/dhcpv4/leases/searchLease', data: { current: 1, rowCount: 1000, sort: {}, searchPhrase: '' } },
+      { method: 'GET', path: '/dhcpv4/leases' }
+    ];
 
-      const response = await this.client.post('/dhcpv4/leases/searchLease', {
-        current: 1,
-        rowCount: 1000,
-        sort: {},
-        searchPhrase: ''
-      });
-
-      if (this.debugMode) {
-        console.log('[DHCP] Raw response:', JSON.stringify(response, null, 2));
-      }
-
-      // Handle different response formats
-      let leases: any[] = [];
-      
-      if (response && response.rows && Array.isArray(response.rows)) {
-        leases = response.rows;
-      } else if (response && response.leases && Array.isArray(response.leases)) {
-        leases = response.leases;
-      } else if (Array.isArray(response)) {
-        leases = response;
-      } else if (response && response.data && Array.isArray(response.data)) {
-        leases = response.data;
-      }
-
-      if (this.debugMode) {
-        console.log(`[DHCP] Found ${leases.length} leases`);
-        if (leases.length > 0) {
-          console.log('[DHCP] First lease:', JSON.stringify(leases[0], null, 2));
-        }
-      }
-
-      // Normalize the lease data
-      return leases.map(lease => this.normalizeLease(lease));
-    } catch (error) {
-      if (this.debugMode) {
-        console.error('[DHCP] Failed to list leases:', error);
-      }
-      
-      // Try alternative endpoint
+    for (const ep of candidateEndpoints) {
       try {
         if (this.debugMode) {
-          console.log('[DHCP] Trying alternative endpoint...');
+          console.log(`[DHCP] Calling ${ep.method} ${ep.path}...`);
         }
-        
-        const altResponse = await this.client.get('/dhcpv4/leases');
-        if (altResponse && Array.isArray(altResponse)) {
-          return altResponse.map((lease: any) => this.normalizeLease(lease));
+
+        const response = ep.method === 'POST'
+          ? await this.client.post(ep.path, ep.data)
+          : await this.client.get(ep.path);
+
+        let leases: any[] = [];
+        if (response && response.rows && Array.isArray(response.rows)) {
+          leases = response.rows;
+        } else if (response && response.leases && Array.isArray(response.leases)) {
+          leases = response.leases;
+        } else if (Array.isArray(response)) {
+          leases = response;
+        } else if (response && response.data && Array.isArray(response.data)) {
+          leases = response.data;
         }
-      } catch (altError) {
+
+        if (leases.length > 0 || (response && response.total === 0)) {
+          if (this.debugMode) {
+            console.log(`[DHCP] Found ${leases.length} leases via ${ep.path}`);
+          }
+          return leases.map(lease => this.normalizeLease(lease));
+        }
+      } catch (error) {
         if (this.debugMode) {
-          console.error('[DHCP] Alternative endpoint also failed:', altError);
+          console.error(`[DHCP] Endpoint ${ep.path} failed:`, error);
         }
       }
-      
-      console.error('Failed to list DHCP leases:', error instanceof Error ? error.message : 'Unknown error');
-      return [];
     }
+
+    console.error('Failed to list DHCP leases from all candidate endpoints');
+    return [];
   }
 
   /**
