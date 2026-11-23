@@ -97,23 +97,31 @@ bun install
 3. Create your `.env` file (same as npm version above)
 
 4. Run with Bun:
-```bash
-# Development with hot reload
-bun run dev:bun
+### Running the v2.0 Server
 
-# Production
-bun run start:bun
+```bash
+# Stdio mode (for Claude Desktop / LLM clients)
+TRANSPORT=stdio node dist/server-v2.js
+
+# SSE mode (for browser clients / React dashboard)
+TRANSPORT=sse SERVER_PORT=3000 node dist/server-v2.js
+
+# Development mode
+npm run dev
 ```
 
-### Using Bun with Claude Desktop
+## Usage with Claude Desktop
+
+Add to your Claude Desktop configuration (`claude_desktop_config.json`):
 
 ```json
 {
   "mcpServers": {
     "opnsense": {
-      "command": "bun",
-      "args": ["run", "/path/to/OPNSenseMCP/src/index.ts"],
+      "command": "node",
+      "args": ["/path/to/opnsense-mcp-server/dist/server-v2.js"],
       "env": {
+        "TRANSPORT": "stdio",
         "OPNSENSE_HOST": "https://your-opnsense:port",
         "OPNSENSE_API_KEY": "your-key",
         "OPNSENSE_API_SECRET": "your-secret",
@@ -124,9 +132,7 @@ bun run start:bun
 }
 ```
 
-## Usage with Claude Desktop (npm)
-
-Add to your Claude Desktop configuration (`claude_desktop_config.json`):
+Or using `npx`:
 
 ```json
 {
@@ -135,6 +141,7 @@ Add to your Claude Desktop configuration (`claude_desktop_config.json`):
       "command": "npx",
       "args": ["opnsense-mcp-server"],
       "env": {
+        "TRANSPORT": "stdio",
         "OPNSENSE_HOST": "https://your-opnsense:port",
         "OPNSENSE_API_KEY": "your-key",
         "OPNSENSE_API_SECRET": "your-secret",
@@ -147,12 +154,17 @@ Add to your Claude Desktop configuration (`claude_desktop_config.json`):
 
 ## Common Use Cases
 
-### Fix DMZ NAT Issues
+### Manage NAT Port Forwarding
 ```javascript
-// Automatically fix DMZ to LAN routing
-await mcp.call('nat_fix_dmz', {
-  dmzNetwork: '10.0.6.0/24',
-  lanNetwork: '10.0.0.0/24'
+// Forward external HTTPS traffic to an internal web service
+await mcp.call('nat_create_port_forward', {
+  interface: 'wan',
+  proto: 'tcp',
+  src_port: 'any',
+  dst_port: '443',
+  target_ip: '192.168.1.50',
+  target_port: '443',
+  description: 'HTTPS Port Forward'
 });
 ```
 
