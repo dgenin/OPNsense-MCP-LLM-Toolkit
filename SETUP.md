@@ -82,6 +82,26 @@ Choose your platform below.
 
 Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
 
+**Option 1: Using direct built node script (Recommended for source installations)**:
+```json
+{
+  "mcpServers": {
+    "opnsense": {
+      "command": "node",
+      "args": ["/path/to/opnsense-mcp-server/dist/server-v2.js"],
+      "env": {
+        "TRANSPORT": "stdio",
+        "OPNSENSE_HOST": "https://192.168.1.1",
+        "OPNSENSE_API_KEY": "your_api_key",
+        "OPNSENSE_API_SECRET": "your_api_secret",
+        "OPNSENSE_VERIFY_SSL": "false"
+      }
+    }
+  }
+}
+```
+
+**Option 2: Using NPX**:
 ```json
 {
   "mcpServers": {
@@ -89,6 +109,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) o
       "command": "npx",
       "args": ["opnsense-mcp-server"],
       "env": {
+        "TRANSPORT": "stdio",
         "OPNSENSE_HOST": "https://192.168.1.1",
         "OPNSENSE_API_KEY": "your_api_key",
         "OPNSENSE_API_SECRET": "your_api_secret",
@@ -221,12 +242,16 @@ If it works, you're ready to go!
 
 ### Environment Variables
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `OPNSENSE_HOST` | Yes | Firewall URL (e.g., `https://192.168.1.1`) |
-| `OPNSENSE_API_KEY` | Yes | API key from OPNsense |
-| `OPNSENSE_API_SECRET` | Yes | API secret from OPNsense |
-| `OPNSENSE_VERIFY_SSL` | No | Set to `false` for self-signed certs |
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `TRANSPORT` | No | `stdio` | Transport protocol: `stdio` (CLI/Claude Desktop) or `sse` (HTTP server + dashboard) |
+| `SERVER_PORT` | No | `3000` | Port for SSE HTTP server and event streaming |
+| `SERVER_HOST` | No | `0.0.0.0` | Bind host for SSE HTTP server |
+| `OPNSENSE_HOST` | Yes | - | Firewall URL (e.g., `https://192.168.1.1`) |
+| `OPNSENSE_API_KEY` | Yes | - | API key from OPNsense |
+| `OPNSENSE_API_SECRET` | Yes | - | API secret from OPNsense |
+| `OPNSENSE_VERIFY_SSL` | No | `false` | Verify TLS certificates (`true` or `false`) |
+| `PLUGINS_DIRECTORY` | No | auto | Custom path to load modular plugins from |
 
 ### SSH Access (Optional)
 

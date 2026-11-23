@@ -22,20 +22,21 @@ A complete toolkit that lets you use Claude, Cursor, OpenCode, or other LLMs to 
 ## Quick Start
 
 1. **Get API credentials** from OPNsense (System > Access > Users > API keys)
-2. **Install and run the MCP server**:
+2. **Install and build the MCP server**:
    ```bash
    cd opnsense-mcp-server
    npm install
    npm run build
    ```
-3. **Add MCP server** to your LLM client config:
+3. **Add MCP server** to your LLM client config (e.g., `claude_desktop_config.json`):
    ```json
    {
      "mcpServers": {
        "opnsense": {
          "command": "node",
-         "args": ["/path/to/opnsense-mcp-server/dist/index.js"],
+         "args": ["/path/to/opnsense-mcp-server/dist/server-v2.js"],
          "env": {
+           "TRANSPORT": "stdio",
            "OPNSENSE_HOST": "https://192.168.1.1",
            "OPNSENSE_API_KEY": "your_key",
            "OPNSENSE_API_SECRET": "your_secret",
@@ -49,6 +50,25 @@ A complete toolkit that lets you use Claude, Cursor, OpenCode, or other LLMs to 
 5. **Start chatting** - "Test my OPNsense connection"
 
 **Full setup instructions:** [SETUP.md](SETUP.md)
+
+---
+
+## Architecture: v2.0 Modular Plugin System & Dual Transports
+
+OPNsense MCP Server v2.0 features a completely modular plugin architecture:
+- **Dual Transports**:
+  - **Stdio Transport**: Optimized for desktop LLM hosts (Claude Desktop, Cursor, OpenCode).
+  - **SSE Transport**: Multi-session HTTP/SSE server with real-time event streaming (`/sse/events`) for browser clients and the built-in React Dashboard (`npm run dashboard:build`).
+- **Domain Plugin Registry**:
+  - `core-firewall`: Aliases, rule management, filter reload.
+  - `core-network`: Interfaces, VLANs, ARP table lookup without hardcoded fallbacks.
+  - `core-nat`: Port forwards, outbound NAT rules, 1:1 mappings.
+  - `vpn-wireguard` & `vpn-openvpn`: Server and client management, cryptographic keypair generation, active sessions.
+  - `security-ids` & `security-cert`: Suricata IDS/IPS alerts, Let's Encrypt / ACME certificates, expiry monitors.
+  - `routing-frr`: BGP status/neighbors, OSPF adjacencies, system routing table diagnostics.
+  - `traffic-shaper`: Bandwidth pipes, priority queues, shaping rules, and QoS reload.
+  - `backup-system`: Secure local config backups and restores with path traversal protection.
+  - `monitoring-system`: System metrics collection (CPU, memory, load average) streamed over the internal EventBus.
 
 ---
 

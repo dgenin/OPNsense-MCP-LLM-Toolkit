@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * OPNsense MCP Server v2.0
  *
@@ -112,6 +113,13 @@ export function expandEnvVars(value: any): any {
 export async function loadConfiguration(configPath?: string): Promise<ServerConfig> {
   let loadedConfig: any = null;
 
+  let defaultPluginsDir: string;
+  try {
+    defaultPluginsDir = fileURLToPath(new URL('./plugins', import.meta.url));
+  } catch {
+    defaultPluginsDir = import.meta.url.endsWith('.js') ? './dist/plugins' : './src/plugins';
+  }
+
   const candidatePaths: string[] = [];
   if (configPath) {
     candidatePaths.push(resolve(configPath));
@@ -121,6 +129,11 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
   }
   candidatePaths.push(resolve(process.cwd(), 'config/opnsense-mcp.json'));
   candidatePaths.push(resolve(process.cwd(), 'opnsense-mcp.json'));
+  try {
+    candidatePaths.push(fileURLToPath(new URL('../config/opnsense-mcp.json', import.meta.url)));
+  } catch {
+    // Ignore URL resolution error
+  }
 
   for (const p of candidatePaths) {
     try {
@@ -136,6 +149,19 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
   let config: ServerConfig;
   if (loadedConfig) {
     config = expandEnvVars(loadedConfig) as ServerConfig;
+    if (config.plugins?.directory) {
+      try {
+        await access(resolve(config.plugins.directory));
+      } catch {
+        // If configured directory is not found, fallback to package plugins dir if it exists
+        try {
+          await access(defaultPluginsDir);
+          config.plugins.directory = defaultPluginsDir;
+        } catch {
+          // Keep configured
+        }
+      }
+    }
   } else {
     // Default fallback constructed from process.env
     config = {
@@ -161,9 +187,7 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
       },
       plugins: {
         autoLoad: true,
-        directory:
-          process.env.PLUGINS_DIRECTORY ||
-          (import.meta.url.endsWith('.js') ? './dist/plugins' : './src/plugins'),
+        directory: process.env.PLUGINS_DIRECTORY || defaultPluginsDir,
         enabled: process.env.PLUGINS_ENABLED
           ? process.env.PLUGINS_ENABLED.split(',').map((s) => s.trim())
           : undefined,
@@ -563,11 +587,18 @@ export async function createServer(configPath?: string): Promise<OPNsenseMCPServ
 const isDirectExecution = (): boolean => {
   if (typeof process === 'undefined' || !process.argv[1]) return false;
   const scriptPath = process.argv[1];
-  const thisFile = fileURLToPath(import.meta.url);
+  try {
+    const thisFile = fileURLToPath(import.meta.url);
+    if (scriptPath === thisFile) return true;
+  } catch {
+    // Ignore resolution error
+  }
   return (
-    scriptPath === thisFile ||
     scriptPath.endsWith('/server-v2.ts') ||
-    scriptPath.endsWith('/server-v2.js')
+    scriptPath.endsWith('/server-v2.js') ||
+    scriptPath.endsWith('/opnsense-mcp-server') ||
+    scriptPath.endsWith('/index.ts') ||
+    scriptPath.endsWith('/index.js')
   );
 };
 

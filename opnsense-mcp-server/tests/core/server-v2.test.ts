@@ -72,5 +72,12 @@ describe('Server v2 Configuration and Integration', () => {
       expect(server.getSSETransportServer()).toBeDefined();
       expect(server.getSSETransportServer()?.getConnectionCount()).toBe(0);
     });
+
+    it('delegates legacy index.ts to server-v2.ts', async () => {
+      const legacy = await import('../../src/index.js');
+      expect(legacy.createServer).toBeDefined();
+      expect(legacy.OPNsenseMCPServerV2).toBeDefined();
+      expect(legacy.loadConfiguration).toBeDefined();
+    });
   });
 });
