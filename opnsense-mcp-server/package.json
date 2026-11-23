@@ -20,7 +20,8 @@
     "start:bun": "bun run src/index.ts",
     "dev": "tsx src/index.ts",
     "dev:bun": "bun run --watch src/index.ts",
-    "test": "tsx test-suite/firewall-rules.test.ts",
+    "test": "vitest run",
+    "test:integration": "tsx test-suite/firewall-rules.test.ts",
     "test:api": "node test-simple.js",
     "test:vlan": "node test-vlan-comprehensive.js",
     "test:minecraft": "node create-minecraft-vlan.js",
@@ -99,6 +100,7 @@
     "prettier": "^3.7.4",
     "rimraf": "^6.0.1",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
   }
 }

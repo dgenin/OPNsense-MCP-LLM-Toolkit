@@ -57,6 +57,20 @@ export class SSEServer {
   }
 
   /**
+   * Get the underlying Express application
+   */
+  getApp(): express.Application {
+    return this.app;
+  }
+
+  /**
+   * Get the event stream manager
+   */
+  getStreamManager(): EventStreamManager {
+    return this.streamManager;
+  }
+
+  /**
    * Setup Express middleware
    */
   private setupMiddleware(): void {

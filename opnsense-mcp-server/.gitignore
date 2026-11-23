@@ -33,8 +33,6 @@ yarn-error.log*
 lerna-debug.log*
 
 # Testing
-tests/
-test/
 coverage/
 .nyc_output/
 test-sse.js

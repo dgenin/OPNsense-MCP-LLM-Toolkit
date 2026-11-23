@@ -10,6 +10,9 @@ import {
   type PluginRegistryEntry,
   type PluginContext,
   type HealthStatus,
+  type MCPTool,
+  type MCPResource,
+  type MCPPrompt,
 } from '../types/plugin.js';
 import type { Logger } from '../../utils/logger.js';
 import { EventType, EventSeverity } from '../types/events.js';
@@ -120,6 +123,114 @@ export class PluginRegistry {
   }
 
   /**
+   * Get all tools from active (running or initialized) plugins
+   */
+  getAllTools(): MCPTool[] {
+    const tools: MCPTool[] = [];
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getTools === 'function') {
+          const pluginTools = entry.plugin.getTools();
+          if (Array.isArray(pluginTools)) {
+            tools.push(...pluginTools);
+          }
+        }
+      }
+    }
+    return tools;
+  }
+
+  /**
+   * Get a tool by name from active plugins
+   */
+  getTool(name: string): { tool: MCPTool; plugin: MCPPlugin } | undefined {
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getTools === 'function') {
+          const tools = entry.plugin.getTools();
+          if (Array.isArray(tools)) {
+            const tool = tools.find(t => t.name === name);
+            if (tool) return { tool, plugin: entry.plugin };
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Get all resources from active plugins
+   */
+  getAllResources(): MCPResource[] {
+    const resources: MCPResource[] = [];
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getResources === 'function') {
+          const pluginResources = entry.plugin.getResources();
+          if (Array.isArray(pluginResources)) {
+            resources.push(...pluginResources);
+          }
+        }
+      }
+    }
+    return resources;
+  }
+
+  /**
+   * Get a resource by URI from active plugins
+   */
+  getResource(uri: string): { resource: MCPResource; plugin: MCPPlugin } | undefined {
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getResources === 'function') {
+          const resources = entry.plugin.getResources();
+          if (Array.isArray(resources)) {
+            const resource = resources.find(r => r.uri === uri);
+            if (resource) return { resource, plugin: entry.plugin };
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Get all prompts from active plugins
+   */
+  getAllPrompts(): MCPPrompt[] {
+    const prompts: MCPPrompt[] = [];
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getPrompts === 'function') {
+          const pluginPrompts = entry.plugin.getPrompts();
+          if (Array.isArray(pluginPrompts)) {
+            prompts.push(...pluginPrompts);
+          }
+        }
+      }
+    }
+    return prompts;
+  }
+
+  /**
+   * Get a prompt by name from active plugins
+   */
+  getPrompt(name: string): { prompt: MCPPrompt; plugin: MCPPlugin } | undefined {
+    for (const entry of this.plugins.values()) {
+      if (entry.state === PluginState.RUNNING || entry.state === PluginState.INITIALIZED) {
+        if (typeof entry.plugin.getPrompts === 'function') {
+          const prompts = entry.plugin.getPrompts();
+          if (Array.isArray(prompts)) {
+            const prompt = prompts.find(p => p.name === name);
+            if (prompt) return { prompt, plugin: entry.plugin };
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Initialize all registered plugins
    */
   async initializeAll(context: PluginContext): Promise<void> {
@@ -216,28 +327,37 @@ export class PluginRegistry {
     const sorted: string[] = [];
     const visiting = new Set<string>();
 
-    const visit = (pluginId: string) => {
-      if (visited.has(pluginId)) return;
+    const visit = (pluginId: string): boolean => {
+      if (visited.has(pluginId)) return true;
       if (visiting.has(pluginId)) {
         throw new Error(`Circular dependency detected: ${pluginId}`);
       }
 
       const entry = this.plugins.get(pluginId);
-      if (!entry) return;
+      if (!entry) return false;
 
       visiting.add(pluginId);
 
       const dependencies = entry.plugin.getDependencies();
       for (const depId of dependencies) {
         if (!this.plugins.has(depId)) {
-          throw new Error(`Missing dependency: ${depId} for plugin ${pluginId}`);
+          this.logger.warn(`Plugin ${pluginId} has missing dependency: ${depId}`);
+          entry.state = PluginState.ERROR;
+          visiting.delete(pluginId);
+          return false;
         }
-        visit(depId);
+        const success = visit(depId);
+        if (!success) {
+          entry.state = PluginState.ERROR;
+          visiting.delete(pluginId);
+          return false;
+        }
       }
 
       visiting.delete(pluginId);
       visited.add(pluginId);
       sorted.push(pluginId);
+      return true;
     };
 
     // Visit all plugins

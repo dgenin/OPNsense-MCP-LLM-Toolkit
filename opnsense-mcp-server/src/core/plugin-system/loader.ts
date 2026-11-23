@@ -99,25 +99,25 @@ export class PluginLoader {
       }
 
       // Load plugin module
-      const indexPath = join(pluginPath, 'index.js');
+      const jsPath = join(pluginPath, 'index.js');
+      const tsPath = join(pluginPath, 'index.ts');
+      let modulePath: string | null = null;
 
       try {
-        await access(indexPath);
+        await access(jsPath);
+        modulePath = jsPath;
       } catch {
-        // Try TypeScript file if JavaScript doesn't exist
-        const tsPath = join(pluginPath, 'index.ts');
         try {
           await access(tsPath);
-          this.logger.warn(`Plugin ${config.metadata.id} has TypeScript source but no compiled JS. Please compile first.`);
-          return null;
+          modulePath = tsPath;
         } catch {
-          this.logger.error(`Plugin ${config.metadata.id} missing index.js/index.ts`);
+          this.logger.error(`Plugin ${config.metadata.id} missing index.js or index.ts`);
           return null;
         }
       }
 
       // Import plugin
-      const module = await import(indexPath);
+      const module = await import(modulePath);
       const PluginClass = module.default || module[Object.keys(module)[0]];
 
       if (!PluginClass) {
