@@ -63,7 +63,7 @@ This document provides a comprehensive, milestone-by-milestone implementation pl
 | **Phase 2** | **Core & Service Plugins Migration** | `[x] Completed` (Merge: `0b5132a`, 2026-11-23, Cycle 1/3 ACCEPT) - Migrated firewall, networking, NAT, DHCP, DNS, and HAProxy to modular plugins with batched reconfigures, 76 unit tests. | `src/plugins/core/*`, `src/plugins/services/*` |
 | **Phase 3** | **Security, VPN & System Plugins** | `[x] Completed` (Merge: `95cb9f8`, 2026-11-23, Cycle 1/3 ACCEPT) - Wired Suricata IDS alerts, ACME certs, WireGuard CRUD & keypair generation, OpenVPN diffs, backup restore, 102 unit tests. | `src/plugins/security/*`, `src/plugins/vpn/*`, `src/plugins/monitoring/*`, `src/plugins/backup/*` |
 | **Phase 4** | **Routing, Traffic & Dashboard Integration** | `[x] Completed` (Merge: `e275662`, 2026-11-23, Cycle 1/3 ACCEPT) - Implemented FRR routing, traffic shaper, real-time SSE event streaming, React dashboard build, 135 unit tests. | `src/plugins/routing/*`, `src/plugins/traffic/*`, `dashboard/` |
-| **Phase 5** | **Test Suite, Cutover & Legacy Deprecation** | `[-] In Progress (Cycle 1/3)` - Package.json entry point cutover to server-v2.js, ghost script cleanup, deprecate monolithic index.ts, docs update. | `vitest.config.ts`, `package.json`, `README.md` |
+| **Phase 5** | **Test Suite, Cutover & Legacy Deprecation** | `[x] Completed` (Merge: `ec3634e`, 2026-11-23, Cycle 1/3 ACCEPT) - Package.json entry point cutover to server-v2.js, ghost script cleanup, archived monolithic index.ts, docs updated, 136 unit tests. | `vitest.config.ts`, `package.json`, `README.md` |
 
 ---
 
