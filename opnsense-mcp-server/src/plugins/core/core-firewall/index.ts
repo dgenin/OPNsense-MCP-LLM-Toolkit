@@ -5,8 +5,14 @@
  */
 
 import { BasePlugin } from '../../../core/plugin-system/base-plugin.js';
-import { PluginCategory, PluginMetadata, MCPTool, MCPResource, MCPPrompt } from '../../../core/types/plugin.js';
-import { EventType, EventSeverity } from '../../../core/types/events.js';
+import {
+  PluginCategory,
+  PluginMetadata,
+  MCPTool,
+  MCPResource,
+  MCPPrompt,
+} from '../../../core/types/plugin.js';
+import { EventSeverity } from '../../../core/types/events.js';
 
 /**
  * Firewall plugin for OPNsense
@@ -72,6 +78,7 @@ export default class FirewallPlugin extends BasePlugin {
    */
   getTools(): MCPTool[] {
     return [
+      // Rule Tools
       {
         name: 'firewall_list_rules',
         description: 'List all firewall rules',
@@ -125,6 +132,10 @@ export default class FirewallPlugin extends BasePlugin {
             destination_port: { type: 'string' },
             description: { type: 'string' },
             log: { type: 'string' },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
           },
           required: ['interface', 'direction', 'action'],
         },
@@ -144,6 +155,10 @@ export default class FirewallPlugin extends BasePlugin {
               type: 'object',
               description: 'Rule properties to update',
             },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
           },
           required: ['uuid', 'rule'],
         },
@@ -158,6 +173,10 @@ export default class FirewallPlugin extends BasePlugin {
             uuid: {
               type: 'string',
               description: 'Rule UUID',
+            },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
             },
           },
           required: ['uuid'],
@@ -174,6 +193,10 @@ export default class FirewallPlugin extends BasePlugin {
               type: 'string',
               description: 'Rule UUID',
             },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
           },
           required: ['uuid'],
         },
@@ -181,12 +204,120 @@ export default class FirewallPlugin extends BasePlugin {
       },
       {
         name: 'firewall_apply_changes',
-        description: 'Apply pending firewall changes',
+        description: 'Apply pending firewall rule changes',
         inputSchema: {
           type: 'object',
           properties: {},
         },
         handler: this.applyChanges.bind(this),
+      },
+
+      // Alias Tools
+      {
+        name: 'firewall_list_aliases',
+        description: 'List all firewall aliases',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'Filter by alias type (host, network, port, url, geoip)',
+            },
+          },
+        },
+        handler: this.listAliases.bind(this),
+      },
+      {
+        name: 'firewall_get_alias',
+        description: 'Get a specific firewall alias by UUID',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: {
+              type: 'string',
+              description: 'Alias UUID',
+            },
+          },
+          required: ['uuid'],
+        },
+        handler: this.getAlias.bind(this),
+      },
+      {
+        name: 'firewall_create_alias',
+        description: 'Create a new firewall alias',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Alias name' },
+            type: {
+              type: 'string',
+              description: 'Alias type (host, network, port, url, geoip)',
+            },
+            content: {
+              type: 'string',
+              description: 'Alias content (IPs, CIDRs, or ports separated by newline/space)',
+            },
+            description: { type: 'string', description: 'Alias description' },
+            enabled: { type: 'string', description: '1 for enabled, 0 for disabled' },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
+          },
+          required: ['name', 'type', 'content'],
+        },
+        handler: this.createAlias.bind(this),
+      },
+      {
+        name: 'firewall_update_alias',
+        description: 'Update an existing firewall alias',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: {
+              type: 'string',
+              description: 'Alias UUID',
+            },
+            alias: {
+              type: 'object',
+              description: 'Alias fields to update',
+            },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
+          },
+          required: ['uuid', 'alias'],
+        },
+        handler: this.updateAlias.bind(this),
+      },
+      {
+        name: 'firewall_delete_alias',
+        description: 'Delete a firewall alias',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: {
+              type: 'string',
+              description: 'Alias UUID',
+            },
+            apply: {
+              type: 'boolean',
+              description: 'Whether to immediately apply changes (default: true)',
+            },
+          },
+          required: ['uuid'],
+        },
+        handler: this.deleteAlias.bind(this),
+      },
+      {
+        name: 'firewall_apply_alias_changes',
+        description: 'Apply pending firewall alias changes',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+        handler: this.applyAliasChanges.bind(this),
       },
     ];
   }
@@ -204,6 +335,16 @@ export default class FirewallPlugin extends BasePlugin {
         handler: async () => {
           const rules = await this.listRules({});
           return { content: JSON.stringify(rules, null, 2) };
+        },
+      },
+      {
+        uri: 'firewall://aliases',
+        name: 'Firewall Aliases',
+        description: 'All firewall aliases',
+        mimeType: 'application/json',
+        handler: async () => {
+          const aliases = await this.listAliases({});
+          return { content: JSON.stringify(aliases, null, 2) };
         },
       },
       {
@@ -227,7 +368,7 @@ export default class FirewallPlugin extends BasePlugin {
       {
         name: 'firewall_audit',
         description: 'Audit firewall rules for security issues',
-        handler: async (args) => ({
+        handler: async () => ({
           messages: [
             {
               role: 'user' as const,
@@ -249,13 +390,17 @@ export default class FirewallPlugin extends BasePlugin {
     return [];
   }
 
+  // ==========================================
+  // Rule Operations
+  // ==========================================
+
   /**
    * List firewall rules
    */
   private async listRules(params: { enabled?: boolean; interface?: string }): Promise<any> {
     try {
       const response = await this.api.get('/api/firewall/filter/searchRule');
-      let rules = response.data?.rows || [];
+      let rules = response?.data?.rows || response?.rows || [];
 
       // Filter by enabled status
       if (params.enabled !== undefined) {
@@ -271,7 +416,9 @@ export default class FirewallPlugin extends BasePlugin {
       // Update cache
       if (this.context.config.cacheRules) {
         for (const rule of rules) {
-          this.ruleCache.set(rule.uuid, rule);
+          if (rule.uuid) {
+            this.ruleCache.set(rule.uuid, rule);
+          }
         }
       }
 
@@ -293,7 +440,7 @@ export default class FirewallPlugin extends BasePlugin {
       }
 
       const response = await this.api.get(`/api/firewall/filter/getRule/${params.uuid}`);
-      const rule = response.data?.rule;
+      const rule = response?.data?.rule || response?.rule || response;
 
       // Update cache
       if (rule && this.context.config.cacheRules) {
@@ -308,20 +455,26 @@ export default class FirewallPlugin extends BasePlugin {
   }
 
   /**
-   * Create firewall rule
+   * Create firewall rule with optional deferred apply
    */
   private async createRule(params: any): Promise<any> {
     try {
-      const response = await this.api.post('/api/firewall/filter/addRule', { rule: params });
+      const { apply = true, ...ruleData } = params;
+      const response = await this.api.post('/api/firewall/filter/addRule', { rule: ruleData });
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'saved') {
-        // Apply changes
-        await this.applyChanges({});
+      if (result === 'saved' || response?.uuid || response?.data?.uuid) {
+        const uuid = response?.data?.uuid || response?.uuid;
+
+        if (apply) {
+          await this.applyChanges({});
+        }
 
         // Emit event
         this.emit('firewall.rule.created', {
-          uuid: response.data.uuid,
-          rule: params,
+          uuid,
+          rule: ruleData,
+          applied: apply,
         });
 
         // Invalidate cache
@@ -329,8 +482,11 @@ export default class FirewallPlugin extends BasePlugin {
 
         return {
           success: true,
-          uuid: response.data.uuid,
-          message: 'Firewall rule created successfully',
+          uuid,
+          applied: apply,
+          message: apply
+            ? 'Firewall rule created and applied successfully'
+            : 'Firewall rule created (changes deferred)',
         };
       }
 
@@ -342,31 +498,38 @@ export default class FirewallPlugin extends BasePlugin {
   }
 
   /**
-   * Update firewall rule
+   * Update firewall rule with optional deferred apply
    */
-  private async updateRule(params: { uuid: string; rule: any }): Promise<any> {
+  private async updateRule(params: { uuid: string; rule: any; apply?: boolean }): Promise<any> {
     try {
+      const { apply = true, uuid, rule } = params;
       const response = await this.api.post(
-        `/api/firewall/filter/setRule/${params.uuid}`,
-        { rule: params.rule }
+        `/api/firewall/filter/setRule/${uuid}`,
+        { rule }
       );
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'saved') {
-        // Apply changes
-        await this.applyChanges({});
+      if (result === 'saved') {
+        if (apply) {
+          await this.applyChanges({});
+        }
 
         // Emit event
         this.emit('firewall.rule.updated', {
-          uuid: params.uuid,
-          changes: params.rule,
+          uuid,
+          changes: rule,
+          applied: apply,
         });
 
         // Invalidate cache
-        this.ruleCache.delete(params.uuid);
+        this.ruleCache.delete(uuid);
 
         return {
           success: true,
-          message: 'Firewall rule updated successfully',
+          applied: apply,
+          message: apply
+            ? 'Firewall rule updated and applied successfully'
+            : 'Firewall rule updated (changes deferred)',
         };
       }
 
@@ -378,27 +541,34 @@ export default class FirewallPlugin extends BasePlugin {
   }
 
   /**
-   * Delete firewall rule
+   * Delete firewall rule with optional deferred apply
    */
-  private async deleteRule(params: { uuid: string }): Promise<any> {
+  private async deleteRule(params: { uuid: string; apply?: boolean }): Promise<any> {
     try {
-      const response = await this.api.post(`/api/firewall/filter/delRule/${params.uuid}`);
+      const { apply = true, uuid } = params;
+      const response = await this.api.post(`/api/firewall/filter/delRule/${uuid}`);
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'deleted') {
-        // Apply changes
-        await this.applyChanges({});
+      if (result === 'deleted') {
+        if (apply) {
+          await this.applyChanges({});
+        }
 
         // Emit event
         this.emit('firewall.rule.deleted', {
-          uuid: params.uuid,
+          uuid,
+          applied: apply,
         });
 
         // Remove from cache
-        this.ruleCache.delete(params.uuid);
+        this.ruleCache.delete(uuid);
 
         return {
           success: true,
-          message: 'Firewall rule deleted successfully',
+          applied: apply,
+          message: apply
+            ? 'Firewall rule deleted and applied successfully'
+            : 'Firewall rule deleted (changes deferred)',
         };
       }
 
@@ -412,26 +582,33 @@ export default class FirewallPlugin extends BasePlugin {
   /**
    * Toggle firewall rule
    */
-  private async toggleRule(params: { uuid: string }): Promise<any> {
+  private async toggleRule(params: { uuid: string; apply?: boolean }): Promise<any> {
     try {
-      const response = await this.api.post(`/api/firewall/filter/toggleRule/${params.uuid}`);
+      const { apply = true, uuid } = params;
+      const response = await this.api.post(`/api/firewall/filter/toggleRule/${uuid}`);
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'saved') {
-        // Apply changes
-        await this.applyChanges({});
+      if (result === 'saved') {
+        if (apply) {
+          await this.applyChanges({});
+        }
+
+        const enabled = response?.data?.enabled ?? response?.enabled;
 
         // Emit event
         this.emit('firewall.rule.toggled', {
-          uuid: params.uuid,
-          enabled: response.data.enabled,
+          uuid,
+          enabled,
+          applied: apply,
         });
 
         // Invalidate cache
-        this.ruleCache.delete(params.uuid);
+        this.ruleCache.delete(uuid);
 
         return {
           success: true,
-          enabled: response.data.enabled === '1',
+          enabled: enabled === '1',
+          applied: apply,
           message: 'Firewall rule toggled successfully',
         };
       }
@@ -444,7 +621,7 @@ export default class FirewallPlugin extends BasePlugin {
   }
 
   /**
-   * Apply firewall changes
+   * Apply firewall filter changes
    */
   private async applyChanges(params: {}): Promise<any> {
     try {
@@ -458,13 +635,189 @@ export default class FirewallPlugin extends BasePlugin {
       return {
         success: true,
         message: 'Firewall changes applied successfully',
-        status: response.data?.status || 'ok',
+        status: response?.data?.status || response?.status || 'ok',
       };
     } catch (error) {
       this.logger.error('Error applying firewall changes:', error);
       throw error;
     }
   }
+
+  // ==========================================
+  // Alias Operations
+  // ==========================================
+
+  /**
+   * List all aliases (via POST /api/firewall/alias/searchItem)
+   */
+  private async listAliases(params: { type?: string }): Promise<any> {
+    try {
+      const response = await this.api.post('/api/firewall/alias/searchItem', {
+        current: 1,
+        rowCount: -1,
+      });
+
+      let aliases = response?.data?.rows || response?.rows || [];
+
+      if (params?.type) {
+        aliases = aliases.filter((a: any) => a.type === params.type);
+      }
+
+      return { aliases, count: aliases.length };
+    } catch (error) {
+      this.logger.error('Error listing firewall aliases:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get an alias by UUID (via GET /api/firewall/alias/getItem/{uuid})
+   */
+  private async getAlias(params: { uuid: string }): Promise<any> {
+    try {
+      const response = await this.api.get(`/api/firewall/alias/getItem/${params.uuid}`);
+      return response?.data?.alias || response?.alias || response;
+    } catch (error) {
+      this.logger.error(`Error getting firewall alias ${params.uuid}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Create an alias (via POST /api/firewall/alias/addItem)
+   */
+  private async createAlias(params: any): Promise<any> {
+    try {
+      const { apply = true, ...aliasData } = params;
+      const response = await this.api.post('/api/firewall/alias/addItem', {
+        alias: aliasData,
+      });
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved' || response?.uuid || response?.data?.uuid) {
+        const uuid = response?.data?.uuid || response?.uuid;
+
+        if (apply) {
+          await this.applyAliasChanges({});
+        }
+
+        this.emit('firewall.alias.created', {
+          uuid,
+          alias: aliasData,
+          applied: apply,
+        });
+
+        return {
+          success: true,
+          uuid,
+          applied: apply,
+          message: apply
+            ? 'Firewall alias created and applied successfully'
+            : 'Firewall alias created (changes deferred)',
+        };
+      }
+
+      throw new Error('Failed to create firewall alias');
+    } catch (error) {
+      this.logger.error('Error creating firewall alias:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Update an alias (via POST /api/firewall/alias/setItem/{uuid})
+   */
+  private async updateAlias(params: { uuid: string; alias: any; apply?: boolean }): Promise<any> {
+    try {
+      const { apply = true, uuid, alias } = params;
+      const response = await this.api.post(`/api/firewall/alias/setItem/${uuid}`, {
+        alias,
+      });
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved') {
+        if (apply) {
+          await this.applyAliasChanges({});
+        }
+
+        this.emit('firewall.alias.updated', {
+          uuid,
+          changes: alias,
+          applied: apply,
+        });
+
+        return {
+          success: true,
+          applied: apply,
+          message: apply
+            ? 'Firewall alias updated and applied successfully'
+            : 'Firewall alias updated (changes deferred)',
+        };
+      }
+
+      throw new Error('Failed to update firewall alias');
+    } catch (error) {
+      this.logger.error(`Error updating firewall alias ${params.uuid}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Delete an alias (via POST /api/firewall/alias/delItem/{uuid})
+   */
+  private async deleteAlias(params: { uuid: string; apply?: boolean }): Promise<any> {
+    try {
+      const { apply = true, uuid } = params;
+      const response = await this.api.post(`/api/firewall/alias/delItem/${uuid}`);
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'deleted') {
+        if (apply) {
+          await this.applyAliasChanges({});
+        }
+
+        this.emit('firewall.alias.deleted', {
+          uuid,
+          applied: apply,
+        });
+
+        return {
+          success: true,
+          applied: apply,
+          message: apply
+            ? 'Firewall alias deleted and applied successfully'
+            : 'Firewall alias deleted (changes deferred)',
+        };
+      }
+
+      throw new Error('Failed to delete firewall alias');
+    } catch (error) {
+      this.logger.error(`Error deleting firewall alias ${params.uuid}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Apply alias reconfigure (via POST /api/firewall/alias/reconfigure)
+   */
+  private async applyAliasChanges(params: {}): Promise<any> {
+    try {
+      const response = await this.api.post('/api/firewall/alias/reconfigure');
+      this.emit('firewall.aliases.reloaded', { timestamp: new Date() });
+      return {
+        success: true,
+        message: 'Firewall alias changes applied successfully',
+        status: response?.data?.status || response?.status || 'ok',
+      };
+    } catch (error) {
+      this.logger.error('Error applying firewall alias changes:', error);
+      throw error;
+    }
+  }
+
+  // ==========================================
+  // Statistics and Monitoring
+  // ==========================================
 
   /**
    * Get firewall statistics
@@ -499,7 +852,7 @@ export default class FirewallPlugin extends BasePlugin {
         this.ruleCache = new Map(Object.entries(cached));
         this.logger.info(`Loaded ${this.ruleCache.size} rules from cache`);
       }
-    } catch (error) {
+    } catch {
       this.logger.debug('No cached rules found');
     }
   }

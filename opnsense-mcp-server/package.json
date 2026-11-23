@@ -13,7 +13,7 @@
   },
   "homepage": "https://github.com/vespo92/OPNSenseMCP#readme",
   "scripts": {
-    "build": "tsc && chmod +x dist/index.js",
+    "build": "tsc && node -e \"const fs=require('fs'),path=require('path');function copyJson(src,dst){for(const e of fs.readdirSync(src,{withFileTypes:true})){const sp=path.join(src,e.name),dp=path.join(dst,e.name);if(e.isDirectory()){copyJson(sp,dp);}else if(e.name.endsWith('.json')){fs.mkdirSync(dst,{recursive:true});fs.copyFileSync(sp,dp);}}}copyJson('src/plugins','dist/plugins');\" && chmod +x dist/index.js",
     "build:bun": "bun build src/index.ts --outdir dist --target node",
     "prepublishOnly": "npm run build",
     "start": "node dist/index.js",

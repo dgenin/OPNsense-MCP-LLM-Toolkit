@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "id": "services-dns",
+    "name": "DNS Services Plugin",
+    "version": "1.0.0",
+    "description": "DNS overrides, blocklists, and engine control for Unbound and Dnsmasq",
+    "category": "services",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["dns", "unbound", "dnsmasq", "overrides", "blocklist"],
+    "homepage": "https://github.com/vespo92/OPNSenseMCP",
+    "license": "MIT"
+  },
+  "config": {
+    "defaultEngine": "unbound"
+  },
+  "dependencies": []
+}

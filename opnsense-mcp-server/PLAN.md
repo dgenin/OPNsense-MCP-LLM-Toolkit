@@ -59,8 +59,8 @@ This document provides a comprehensive, milestone-by-milestone implementation pl
 
 | Phase | Title | Status / Primary Objectives | Deliverables |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | **Core MCP Bridge & Infrastructure** | `[-] In Progress (Cycle 1/3)` - Bridge `@modelcontextprotocol/sdk` to `PluginRegistry`, implement dual Stdio/SSE transports, and fix configuration. | `src/core/mcp/server.ts`, `src/core/plugin-system/registry.ts`, `src/server-v2.ts` |
-| **Phase 2** | **Core & Service Plugins Migration** | Migrate firewall, networking, NAT, DHCP, DNS, and HAProxy to modular plugins with batched reconfigures. | `src/plugins/core/*`, `src/plugins/services/*` |
+| **Phase 1** | **Core MCP Bridge & Infrastructure** | `[x] Completed` (Merge: `c44e63a`, 2026-11-23, Cycle 1/3 ACCEPT) - Bridged `@modelcontextprotocol/sdk` to `PluginRegistry`, multi-session SSE transport, stdio stream integrity, 24 unit tests. | `src/core/mcp/server.ts`, `src/core/plugin-system/registry.ts`, `src/server-v2.ts` |
+| **Phase 2** | **Core & Service Plugins Migration** | `[-] In Progress (Cycle 1/3)` - Migrate firewall, networking, NAT, DHCP, DNS, and HAProxy to modular plugins with batched reconfigures. | `src/plugins/core/*`, `src/plugins/services/*` |
 | **Phase 3** | **Security, VPN & System Plugins** | Implement and wire Suricata IDS, ACME certificates, WireGuard, OpenVPN, monitoring, and backups. | `src/plugins/security/*`, `src/plugins/vpn/*`, `src/plugins/monitoring/*`, `src/plugins/backup/*` |
 | **Phase 4** | **Routing, Traffic & Dashboard Integration** | Implement FRR routing, traffic shaper, and connect real-time SSE event bus with the React dashboard. | `src/plugins/routing/*`, `src/plugins/traffic/*`, `dashboard/` |
 | **Phase 5** | **Test Suite, Cutover & Legacy Deprecation** | Setup Vitest unit test suite with mock API, re-point `package.json` entry points, and deprecate monolithic `index.ts`. | `vitest.config.ts`, `tests/**/*.test.ts`, `package.json` |

@@ -1,0 +1,13 @@
+{
+  "metadata": {
+    "id": "core-nat",
+    "name": "Core NAT Plugin",
+    "version": "1.0.0",
+    "description": "Safe NAT rule and port forwarding management",
+    "category": "core",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["nat", "port-forward", "outbound", "firewall"]
+  },
+  "dependencies": ["core-network", "core-firewall"]
+}
