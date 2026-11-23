@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "id": "services-haproxy",
+    "name": "HAProxy Service Plugin",
+    "version": "1.0.0",
+    "description": "Load balancing, SSL termination, and traffic routing with HAProxy",
+    "category": "services",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["haproxy", "load-balancer", "reverse-proxy", "ssl", "frontend", "backend"],
+    "homepage": "https://github.com/vespo92/OPNSenseMCP",
+    "license": "MIT"
+  },
+  "config": {},
+  "dependencies": []
+}

@@ -1,0 +1,13 @@
+{
+  "metadata": {
+    "id": "core-network",
+    "name": "Core Network Plugin",
+    "version": "1.0.0",
+    "description": "Network interfaces, VLANs, and ARP table management",
+    "category": "core",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["network", "interfaces", "vlans", "arp"]
+  },
+  "dependencies": []
+}

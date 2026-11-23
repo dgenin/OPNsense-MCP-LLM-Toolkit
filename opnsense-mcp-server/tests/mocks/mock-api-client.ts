@@ -50,9 +50,14 @@ export class MockAPIClient extends OPNSenseAPIClient {
   }
 
   private matchRoute(routes: RouteHandler[], path: string): RouteHandler | undefined {
-    return routes.find(r =>
-      typeof r.path === 'string' ? r.path === path : r.path.test(path)
-    );
+    const norm = (p: string) => (p.startsWith('/api') ? p.slice(4) : p);
+    const normalizedTarget = norm(path);
+    return routes.find(r => {
+      if (typeof r.path === 'string') {
+        return r.path === path || norm(r.path) === normalizedTarget;
+      }
+      return r.path.test(path);
+    });
   }
 
   override async get<T = any>(path: string): Promise<T> {
@@ -61,17 +66,18 @@ export class MockAPIClient extends OPNSenseAPIClient {
     if (!match) {
       throw new OPNSenseAPIError(`Mock endpoint not found: ${path}`, 404);
     }
+    const responseData = typeof match.response === 'function' ? match.response() : match.response;
     if (match.status >= 400) {
-      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, match.response);
+      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, responseData);
     }
-    if (match.response && match.response.result === 'failed') {
+    if (responseData && responseData.result === 'failed') {
       throw new OPNSenseAPIError(
-        match.response.message || 'API operation failed',
+        responseData.message || 'API operation failed',
         match.status,
-        match.response
+        responseData
       );
     }
-    return match.response as T;
+    return responseData as T;
   }
 
   override async post<T = any>(path: string, data: any = {}): Promise<T> {
@@ -80,17 +86,18 @@ export class MockAPIClient extends OPNSenseAPIClient {
     if (!match) {
       throw new OPNSenseAPIError(`Mock endpoint not found: ${path}`, 404);
     }
+    const responseData = typeof match.response === 'function' ? match.response(data) : match.response;
     if (match.status >= 400) {
-      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, match.response);
+      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, responseData);
     }
-    if (match.response && match.response.result === 'failed') {
+    if (responseData && responseData.result === 'failed') {
       throw new OPNSenseAPIError(
-        match.response.message || 'API operation failed',
+        responseData.message || 'API operation failed',
         match.status,
-        match.response
+        responseData
       );
     }
-    return match.response as T;
+    return responseData as T;
   }
 
   override async delete<T = any>(path: string, params: any = {}): Promise<T> {
@@ -99,9 +106,10 @@ export class MockAPIClient extends OPNSenseAPIClient {
     if (!match) {
       throw new OPNSenseAPIError(`Mock endpoint not found: ${path}`, 404);
     }
+    const responseData = typeof match.response === 'function' ? match.response(params) : match.response;
     if (match.status >= 400) {
-      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, match.response);
+      throw new OPNSenseAPIError(`Mock HTTP error: ${match.status}`, match.status, responseData);
     }
-    return match.response as T;
+    return responseData as T;
   }
 }
