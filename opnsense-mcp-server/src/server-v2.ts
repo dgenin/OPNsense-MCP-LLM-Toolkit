@@ -1,12 +1,19 @@
 /**
  * OPNsense MCP Server v2.0
  *
- * Modular plugin-based architecture with SSE event streaming
+ * Modular plugin-based architecture with dual transport (stdio & SSE) support
+ * and real-time SSE event streaming
  */
 
+import { readFile, access } from 'fs/promises';
+import { resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { EventBus } from './core/event-bus/bus.js';
 import { PluginRegistry } from './core/plugin-system/registry.js';
 import { PluginLoader } from './core/plugin-system/loader.js';
+import { MCPServerCore } from './core/mcp/server.js';
+import { SSETransportServer } from './transports/SSETransportServer.js';
 import { SSEServer } from './core/sse/server.js';
 import { OPNSenseAPIClient } from './api/client.js';
 import { SSHExecutor } from './resources/ssh/executor.js';
@@ -18,7 +25,7 @@ import type { PluginContext } from './core/types/plugin.js';
 /**
  * Server configuration
  */
-interface ServerConfig {
+export interface ServerConfig {
   server: {
     host: string;
     port: number;
@@ -29,6 +36,7 @@ interface ServerConfig {
     apiKey: string;
     apiSecret: string;
     verifySsl: boolean;
+    timeout?: number;
   };
   ssh?: {
     enabled: boolean;
@@ -37,6 +45,8 @@ interface ServerConfig {
     username: string;
     password?: string;
     privateKey?: string;
+    maxConnections?: number;
+    connectionTimeout?: number;
   };
   plugins: {
     autoLoad: boolean;
@@ -47,18 +57,155 @@ interface ServerConfig {
   };
   events?: {
     enabled: boolean;
-    retention: number;
+    retention: number | string;
     maxEvents?: number;
     maxListeners?: number;
+    batchSize?: number;
+    batchTimeout?: number;
   };
   sse?: {
     enabled: boolean;
     cors?: any;
     heartbeatInterval?: number;
   };
-  logging?: {
-    level: string;
+  cache?: {
+    enabled?: boolean;
+    ttl?: number;
+    type?: string;
+    redis?: Record<string, any>;
   };
+  logging?: {
+    level?: string;
+  };
+}
+
+/**
+ * Recursively expand environment variable references in config objects.
+ * Handles ${VAR} and ${VAR:-default} patterns.
+ */
+export function expandEnvVars(value: any): any {
+  if (typeof value === 'string') {
+    return value.replace(/\${([^}]+)}/g, (_, expr) => {
+      const separatorIdx = expr.indexOf(':-');
+      if (separatorIdx !== -1) {
+        const varName = expr.slice(0, separatorIdx);
+        const defaultValue = expr.slice(separatorIdx + 2);
+        return process.env[varName] !== undefined ? process.env[varName]! : defaultValue;
+      }
+      return process.env[expr] !== undefined ? process.env[expr]! : '';
+    });
+  } else if (Array.isArray(value)) {
+    return value.map(expandEnvVars);
+  } else if (value !== null && typeof value === 'object') {
+    const result: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) {
+      result[k] = expandEnvVars(v);
+    }
+    return result;
+  }
+  return value;
+}
+
+/**
+ * Load server configuration from file or environment variables
+ */
+export async function loadConfiguration(configPath?: string): Promise<ServerConfig> {
+  let loadedConfig: any = null;
+
+  const candidatePaths: string[] = [];
+  if (configPath) {
+    candidatePaths.push(resolve(configPath));
+  }
+  if (process.env.MCP_CONFIG_PATH) {
+    candidatePaths.push(resolve(process.env.MCP_CONFIG_PATH));
+  }
+  candidatePaths.push(resolve(process.cwd(), 'config/opnsense-mcp.json'));
+  candidatePaths.push(resolve(process.cwd(), 'opnsense-mcp.json'));
+
+  for (const p of candidatePaths) {
+    try {
+      await access(p);
+      const raw = await readFile(p, 'utf-8');
+      loadedConfig = JSON.parse(raw);
+      break;
+    } catch {
+      // Continue to next candidate
+    }
+  }
+
+  let config: ServerConfig;
+  if (loadedConfig) {
+    config = expandEnvVars(loadedConfig) as ServerConfig;
+  } else {
+    // Default fallback constructed from process.env
+    config = {
+      server: {
+        host: process.env.SERVER_HOST || process.env.MCP_SSE_HOST || '0.0.0.0',
+        port: parseInt(process.env.SERVER_PORT || process.env.MCP_SSE_PORT || '3000', 10),
+        transport: ((process.env.TRANSPORT || process.env.MCP_TRANSPORT || 'stdio').toLowerCase() as 'sse' | 'stdio'),
+      },
+      opnsense: {
+        host: process.env.OPNSENSE_HOST || '',
+        apiKey: process.env.OPNSENSE_API_KEY || '',
+        apiSecret: process.env.OPNSENSE_API_SECRET || '',
+        verifySsl: process.env.OPNSENSE_VERIFY_SSL === 'true',
+        timeout: parseInt(process.env.OPNSENSE_TIMEOUT || '30000', 10),
+      },
+      ssh: {
+        enabled: process.env.SSH_ENABLED === 'true',
+        host: process.env.SSH_HOST || process.env.OPNSENSE_HOST || '',
+        port: parseInt(process.env.SSH_PORT || '22', 10),
+        username: process.env.SSH_USER || process.env.OPNSENSE_SSH_USER || '',
+        password: process.env.SSH_PASSWORD || process.env.OPNSENSE_SSH_PASSWORD,
+        privateKey: process.env.SSH_PRIVATE_KEY || process.env.OPNSENSE_SSH_KEY_PATH,
+      },
+      plugins: {
+        autoLoad: true,
+        directory: process.env.PLUGINS_DIRECTORY || './src/plugins',
+        enabled: process.env.PLUGINS_ENABLED
+          ? process.env.PLUGINS_ENABLED.split(',').map((s) => s.trim())
+          : undefined,
+      },
+      events: {
+        enabled: true,
+        retention: 24 * 60 * 60 * 1000,
+      },
+      sse: {
+        enabled: true,
+        heartbeatInterval: 30000,
+      },
+      logging: {
+        level: process.env.LOG_LEVEL || 'info',
+      },
+    };
+  }
+
+  // CLI argument overrides
+  const args = process.argv.slice(2);
+  const transportIdx = args.indexOf('--transport');
+  if (transportIdx !== -1 && args[transportIdx + 1]) {
+    const t = args[transportIdx + 1].toLowerCase();
+    if (t === 'stdio' || t === 'sse') {
+      config.server.transport = t;
+    }
+  } else if (process.env.TRANSPORT || process.env.MCP_TRANSPORT) {
+    const t = (process.env.TRANSPORT || process.env.MCP_TRANSPORT)!.toLowerCase();
+    if (t === 'stdio' || t === 'sse') {
+      config.server.transport = t;
+    }
+  }
+
+  const portIdx = args.indexOf('--port');
+  if (portIdx !== -1 && args[portIdx + 1]) {
+    config.server.port = parseInt(args[portIdx + 1], 10);
+  }
+
+  const hostIdx = args.indexOf('--host');
+  if (hostIdx !== -1 && args[hostIdx + 1]) {
+    config.server.host = args[hostIdx + 1];
+  }
+
+  return config;
 }
 
 /**
@@ -66,24 +213,45 @@ interface ServerConfig {
  */
 export class OPNsenseMCPServerV2 {
   private config: ServerConfig;
-  private logger: any;
+  private logger: Logger;
   private eventBus: EventBus;
   private registry: PluginRegistry;
   private loader: PluginLoader;
+  private mcpCore!: MCPServerCore;
+  private stdioTransport?: StdioServerTransport;
+  private sseTransportServer?: SSETransportServer;
   private sseServer?: SSEServer;
   private apiClient!: OPNSenseAPIClient;
-  private sshExecutor!: SSHExecutor;
+  private sshExecutor?: SSHExecutor;
   private cache!: MCPCacheManager;
   private state!: ResourceStateStore;
+  private healthCheckTimer?: NodeJS.Timeout;
 
   constructor(config: ServerConfig) {
     this.config = config;
-    const logLevel = config.logging?.level === 'debug' ? LogLevel.DEBUG
-      : config.logging?.level === 'warn' ? LogLevel.WARN
-      : config.logging?.level === 'error' ? LogLevel.ERROR
-      : LogLevel.INFO;
-    this.logger = new Logger({ level: logLevel });
-    this.eventBus = new EventBus(config.events);
+    const logLevel =
+      config.logging?.level === 'debug'
+        ? LogLevel.DEBUG
+        : config.logging?.level === 'warn'
+        ? LogLevel.WARN
+        : config.logging?.level === 'error'
+        ? LogLevel.ERROR
+        : LogLevel.INFO;
+
+    // Use stderr for logging to prevent stdout JSON-RPC corruption in stdio transport mode
+    this.logger = new Logger({ level: logLevel, output: 'stderr' });
+
+    // Normalize events retention if given as string (e.g. '24h')
+    const retentionMs =
+      typeof config.events?.retention === 'string'
+        ? 24 * 60 * 60 * 1000
+        : config.events?.retention || 24 * 60 * 60 * 1000;
+
+    this.eventBus = new EventBus({
+      ...config.events,
+      retention: retentionMs,
+    });
+
     this.registry = new PluginRegistry(this.logger);
     this.loader = new PluginLoader(this.registry, this.logger, {
       pluginsDirectory: config.plugins.directory,
@@ -95,7 +263,7 @@ export class OPNsenseMCPServerV2 {
   }
 
   /**
-   * Initialize server
+   * Initialize server, core services, plugins, and MCP bridge
    */
   async initialize(): Promise<void> {
     this.logger.info('Initializing OPNsense MCP Server v2.0');
@@ -108,9 +276,15 @@ export class OPNsenseMCPServerV2 {
       await this.loadPlugins();
     }
 
-    // Initialize SSE server if enabled
-    if (this.config.server.transport === 'sse' && this.config.sse?.enabled) {
-      this.initializeSSEServer();
+    // Initialize MCP Server Core bridge
+    this.mcpCore = new MCPServerCore(this.registry, {
+      name: 'opnsense-mcp',
+      version: '2.0.0',
+    });
+
+    // Initialize SSE Server & transport if transport === 'sse'
+    if (this.config.server.transport === 'sse') {
+      this.initializeSSE();
     }
 
     this.logger.info('Server initialization complete');
@@ -124,13 +298,14 @@ export class OPNsenseMCPServerV2 {
 
     // Initialize API client
     this.apiClient = new OPNSenseAPIClient({
-      host: this.config.opnsense.host,
-      apiKey: this.config.opnsense.apiKey,
-      apiSecret: this.config.opnsense.apiSecret,
+      host: this.config.opnsense.host || 'http://localhost',
+      apiKey: this.config.opnsense.apiKey || '',
+      apiSecret: this.config.opnsense.apiSecret || '',
       verifySsl: this.config.opnsense.verifySsl,
+      timeout: this.config.opnsense.timeout,
     });
 
-    // Initialize SSH executor
+    // Initialize SSH executor if enabled
     if (this.config.ssh?.enabled) {
       this.sshExecutor = new SSHExecutor({
         host: this.config.ssh.host,
@@ -151,20 +326,18 @@ export class OPNsenseMCPServerV2 {
   }
 
   /**
-   * Load plugins
+   * Load plugins from disk
    */
   private async loadPlugins(): Promise<void> {
     this.logger.info('Loading plugins');
 
-    // Discover and load all plugins
     const plugins = await this.loader.loadAll();
-
     this.logger.info(`Loaded ${plugins.length} plugins`);
 
     // Create plugin context
     const context: PluginContext = {
       apiClient: this.apiClient,
-      sshExecutor: this.sshExecutor,
+      sshExecutor: this.sshExecutor!,
       eventBus: this.eventBus,
       cache: this.cache,
       state: this.state,
@@ -175,43 +348,79 @@ export class OPNsenseMCPServerV2 {
 
     // Initialize all plugins
     await this.registry.initializeAll(context);
-
     this.logger.info('All plugins initialized');
   }
 
   /**
-   * Initialize SSE server
+   * Initialize SSE transport server and optional event streaming dashboard
    */
-  private initializeSSEServer(): void {
-    this.logger.info('Initializing SSE server');
+  private initializeSSE(): void {
+    this.logger.info('Initializing SSE transport and services');
 
-    this.sseServer = new SSEServer(
+    // Initialize optional SSEServer for event streaming dashboard / API
+    if (this.config.sse?.enabled) {
+      this.sseServer = new SSEServer(
+        {
+          host: this.config.server.host,
+          port: this.config.server.port,
+          cors: this.config.sse?.cors,
+          heartbeatInterval: this.config.sse?.heartbeatInterval,
+        },
+        this.eventBus,
+        this.registry,
+        this.logger
+      );
+    }
+
+    // Initialize SSETransportServer for MCP protocol connections
+    const fallbackHandler = this.sseServer
+      ? (req: any, res: any) => this.sseServer!.getApp()(req, res)
+      : undefined;
+
+    this.sseTransportServer = new SSETransportServer(
       {
         host: this.config.server.host,
         port: this.config.server.port,
-        cors: this.config.sse?.cors,
-        heartbeatInterval: this.config.sse?.heartbeatInterval,
+        corsOrigin: this.config.sse?.cors?.origin
+          ? (Array.isArray(this.config.sse.cors.origin)
+              ? this.config.sse.cors.origin.join(',')
+              : this.config.sse.cors.origin)
+          : '*',
       },
-      this.eventBus,
-      this.registry,
-      this.logger
+      fallbackHandler
     );
 
-    this.logger.info('SSE server initialized');
+    // Set up multi-session connection handling
+    this.sseTransportServer.onConnection(async (transport) => {
+      this.logger.info('New MCP SSE client connection initiated');
+      const sessionServer = this.mcpCore.createServer();
+      await sessionServer.connect(transport);
+      this.logger.info('MCP SSE client connected and bound to isolated Server instance');
+      return sessionServer;
+    });
   }
 
   /**
-   * Start server
+   * Start server and connect transports
    */
   async start(): Promise<void> {
     this.logger.info('Starting OPNsense MCP Server v2.0');
 
-    // Start all plugins
+    // Start all initialized plugins
     await this.registry.startAll();
 
-    // Start SSE server
-    if (this.sseServer) {
-      await this.sseServer.start();
+    // Connect transport
+    if (this.config.server.transport === 'stdio') {
+      this.stdioTransport = new StdioServerTransport();
+      await this.mcpCore.connect(this.stdioTransport);
+      this.logger.info('OPNsense MCP server connected via stdio transport');
+    } else if (this.config.server.transport === 'sse') {
+      if (this.sseTransportServer) {
+        await this.sseTransportServer.start();
+        if (this.sseServer) {
+          this.sseServer.getStreamManager().start();
+        }
+      }
     }
 
     // Start health check timer
@@ -222,14 +431,31 @@ export class OPNsenseMCPServerV2 {
   }
 
   /**
-   * Stop server
+   * Stop server gracefully
    */
   async stop(): Promise<void> {
     this.logger.info('Stopping OPNsense MCP Server v2.0');
 
-    // Stop SSE server
+    // Stop health check timer
+    if (this.healthCheckTimer) {
+      clearInterval(this.healthCheckTimer);
+      this.healthCheckTimer = undefined;
+    }
+
+    // Stop SSE transport server
+    if (this.sseTransportServer) {
+      await this.sseTransportServer.stop();
+      this.sseTransportServer = undefined;
+    }
+
+    // Stop SSEServer stream manager
     if (this.sseServer) {
-      await this.sseServer.stop();
+      this.sseServer.getStreamManager().stop();
+    }
+
+    // Close primary MCP Server Core
+    if (this.mcpCore) {
+      await this.mcpCore.close();
     }
 
     // Stop all plugins
@@ -242,46 +468,57 @@ export class OPNsenseMCPServerV2 {
   }
 
   /**
-   * Start health check timer
+   * Start periodic health check timer
    */
   private startHealthCheck(): void {
-    setInterval(async () => {
+    this.healthCheckTimer = setInterval(async () => {
       const health = await this.registry.healthCheckAll();
-
-      const unhealthy = Array.from(health.entries())
-        .filter(([, status]) => !status.healthy);
-
+      const unhealthy = Array.from(health.entries()).filter(
+        ([, status]) => !status.healthy
+      );
       if (unhealthy.length > 0) {
         this.logger.warn(`${unhealthy.length} unhealthy plugins:`, unhealthy);
       }
-    }, 60000); // Every minute
+    }, 60000);
   }
 
   /**
-   * Log server info
+   * Log server runtime details
    */
   private logServerInfo(): void {
     const stats = this.registry.getStats();
 
-    this.logger.info('\n' + [
-      '='.repeat(60),
-      '  OPNsense MCP Server v2.0 - Ready',
-      '='.repeat(60),
-      `  Plugins Loaded:    ${stats.total}`,
-      `  Running Plugins:   ${stats.byState.running || 0}`,
-      `  Categories:        ${Object.keys(stats.byCategory).length}`,
-      '',
-      this.sseServer
-        ? `  SSE Server:        http://${this.config.server.host}:${this.config.server.port}`
-        : '',
-      this.sseServer
-        ? `  Event Stream:      http://${this.config.server.host}:${this.config.server.port}/sse/events`
-        : '',
-      this.sseServer
-        ? `  API Docs:          http://${this.config.server.host}:${this.config.server.port}/api/plugins`
-        : '',
-      '='.repeat(60),
-    ].filter(Boolean).join('\n'));
+    this.logger.info(
+      '\n' +
+        [
+          '='.repeat(60),
+          '  OPNsense MCP Server v2.0 - Ready',
+          '='.repeat(60),
+          `  Transport:         ${this.config.server.transport}`,
+          `  Plugins Loaded:    ${stats.total}`,
+          `  Running Plugins:   ${stats.byState.running || 0}`,
+          `  Categories:        ${Object.keys(stats.byCategory).length}`,
+          '',
+          this.sseTransportServer
+            ? `  SSE MCP Server:    http://${this.config.server.host}:${this.config.server.port}`
+            : '',
+          this.sseTransportServer
+            ? `  SSE Endpoint:      http://${this.config.server.host}:${this.config.server.port}/sse`
+            : '',
+          this.sseTransportServer
+            ? `  Messages Endpoint: http://${this.config.server.host}:${this.config.server.port}/messages`
+            : '',
+          this.sseServer
+            ? `  Event Stream:      http://${this.config.server.host}:${this.config.server.port}/sse/events`
+            : '',
+          this.sseServer
+            ? `  API Docs:          http://${this.config.server.host}:${this.config.server.port}/api/plugins`
+            : '',
+          '='.repeat(60),
+        ]
+          .filter(Boolean)
+          .join('\n')
+    );
   }
 
   /**
@@ -294,76 +531,61 @@ export class OPNsenseMCPServerV2 {
       uptime: process.uptime(),
     };
   }
+
+  getRegistry(): PluginRegistry {
+    return this.registry;
+  }
+
+  getMCPCore(): MCPServerCore {
+    return this.mcpCore;
+  }
+
+  getSSETransportServer(): SSETransportServer | undefined {
+    return this.sseTransportServer;
+  }
 }
 
 /**
- * Example usage
+ * Factory to create and initialize an OPNsenseMCPServerV2 instance
  */
 export async function createServer(configPath?: string): Promise<OPNsenseMCPServerV2> {
-  // Load configuration
-  const config: ServerConfig = configPath
-    ? require(configPath)
-    : {
-        server: {
-          host: process.env.SERVER_HOST || '0.0.0.0',
-          port: parseInt(process.env.SERVER_PORT || '3000'),
-          transport: (process.env.TRANSPORT as any) || 'sse',
-        },
-        opnsense: {
-          host: process.env.OPNSENSE_HOST!,
-          apiKey: process.env.OPNSENSE_API_KEY!,
-          apiSecret: process.env.OPNSENSE_API_SECRET!,
-          verifySsl: process.env.OPNSENSE_VERIFY_SSL === 'true',
-        },
-        ssh: {
-          enabled: process.env.SSH_ENABLED === 'true',
-          host: process.env.OPNSENSE_HOST!,
-          port: parseInt(process.env.SSH_PORT || '22'),
-          username: process.env.SSH_USER!,
-          password: process.env.SSH_PASSWORD,
-        },
-        plugins: {
-          autoLoad: true,
-          directory: './src/plugins',
-          enabled: process.env.PLUGINS_ENABLED?.split(','),
-        },
-        events: {
-          enabled: true,
-          retention: 24 * 60 * 60 * 1000, // 24 hours
-        },
-        sse: {
-          enabled: true,
-          heartbeatInterval: 30000,
-        },
-      };
-
+  const config = await loadConfiguration(configPath);
   const server = new OPNsenseMCPServerV2(config);
   await server.initialize();
-
   return server;
 }
 
 /**
- * Main entry point
+ * Check if current module is the entry point
  */
-if (require.main === module) {
+const isDirectExecution = (): boolean => {
+  if (typeof process === 'undefined' || !process.argv[1]) return false;
+  const scriptPath = process.argv[1];
+  const thisFile = fileURLToPath(import.meta.url);
+  return (
+    scriptPath === thisFile ||
+    scriptPath.endsWith('/server-v2.ts') ||
+    scriptPath.endsWith('/server-v2.js')
+  );
+};
+
+/**
+ * Main execution entry point
+ */
+if (isDirectExecution()) {
   (async () => {
     try {
       const server = await createServer();
       await server.start();
 
-      // Graceful shutdown
-      process.on('SIGINT', async () => {
-        console.log('\nReceived SIGINT, shutting down gracefully...');
+      const shutdown = async (signal: string) => {
+        console.error(`\nReceived ${signal}, shutting down gracefully...`);
         await server.stop();
         process.exit(0);
-      });
+      };
 
-      process.on('SIGTERM', async () => {
-        console.log('\nReceived SIGTERM, shutting down gracefully...');
-        await server.stop();
-        process.exit(0);
-      });
+      process.on('SIGINT', () => shutdown('SIGINT'));
+      process.on('SIGTERM', () => shutdown('SIGTERM'));
     } catch (error) {
       console.error('Failed to start server:', error);
       process.exit(1);

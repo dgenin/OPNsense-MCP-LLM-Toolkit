@@ -1,27 +1,46 @@
-import { createServer, Server, IncomingMessage, ServerResponse } from "http";
+import { createServer, Server as HttpServer, IncomingMessage, ServerResponse } from "http";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { TransportOptions } from "./types.js";
 
-interface SSEConnection {
+export interface SSEConnection {
   transport: SSEServerTransport;
   sessionId: string;
+  server?: Server;
+  createdAt: Date;
 }
 
+export type FallbackHandler = (
+  req: IncomingMessage,
+  res: ServerResponse
+) => void | Promise<void>;
+
 export class SSETransportServer {
-  private server: Server | null = null;
+  private server: HttpServer | null = null;
   private port: number;
   private host: string;
   private corsOrigin: string;
   private connections: Map<string, SSEConnection> = new Map();
   private onConnectionCallback:
-    | ((transport: Transport) => Promise<void>)
+    | ((transport: Transport) => Promise<Server | void>)
     | null = null;
+  private fallbackHandler: FallbackHandler | null = null;
 
-  constructor(options: TransportOptions = {}) {
+  constructor(
+    options: TransportOptions = {},
+    fallbackHandler?: FallbackHandler
+  ) {
     this.port = options.port || 3000;
     this.host = options.host || "0.0.0.0";
     this.corsOrigin = options.corsOrigin || "*";
+    if (fallbackHandler) {
+      this.fallbackHandler = fallbackHandler;
+    }
+  }
+
+  setFallbackHandler(handler: FallbackHandler): void {
+    this.fallbackHandler = handler;
   }
 
   async start(): Promise<void> {
@@ -30,7 +49,7 @@ export class SSETransportServer {
         // Set CORS headers
         res.setHeader("Access-Control-Allow-Origin", this.corsOrigin);
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
 
         // Handle preflight
         if (req.method === "OPTIONS") {
@@ -39,7 +58,7 @@ export class SSETransportServer {
           return;
         }
 
-        const url = new URL(req.url || "/", `http://${req.headers.host}`);
+        const url = new URL(req.url || "/", `http://${req.headers.host || 'localhost'}`);
 
         // Handle SSE connection establishment
         if (req.method === "GET" && url.pathname === "/sse") {
@@ -60,6 +79,18 @@ export class SSETransportServer {
               connections: this.connections.size,
             }),
           );
+        }
+        // Fallback handler if configured
+        else if (this.fallbackHandler) {
+          try {
+            await this.fallbackHandler(req, res);
+          } catch (err) {
+            console.error("Error in fallback handler:", err);
+            if (!res.headersSent) {
+              res.writeHead(500);
+              res.end("Internal Server Error");
+            }
+          }
         } else {
           res.writeHead(404);
           res.end("Not Found");
@@ -86,36 +117,50 @@ export class SSETransportServer {
     res: ServerResponse,
   ): Promise<void> {
     try {
-      // Create a new transport for this connection
+      // Create a new isolated transport for this SSE connection
       const transport = new SSEServerTransport("/messages", res);
 
-      // Don't call transport.start() here - Server.connect() will do it automatically
+      // Extract session ID from the transport
+      const sessionId = transport.sessionId || this.extractSessionId(transport);
 
-      // Extract session ID from the transport (this is set by the SDK)
-      // We'll need to track this for routing POST messages
-      const sessionId = this.extractSessionId(transport);
-
-      if (sessionId) {
-        this.connections.set(sessionId, { transport, sessionId });
-        console.log(`New SSE connection established: ${sessionId}`);
+      if (!sessionId) {
+        throw new Error("Failed to obtain sessionId from SSEServerTransport");
       }
 
+      const connection: SSEConnection = {
+        transport,
+        sessionId,
+        createdAt: new Date(),
+      };
+      this.connections.set(sessionId, connection);
+      console.log(`New SSE connection established: ${sessionId}`);
+
       // Notify that a new connection is ready
-      // The callback should call Server.connect() which will start the transport
+      // The callback can create an isolated Server instance and call server.connect(transport)
       if (this.onConnectionCallback) {
-        await this.onConnectionCallback(transport);
+        const server = await this.onConnectionCallback(transport);
+        if (server) {
+          connection.server = server as Server;
+        }
       }
 
       // Clean up on connection close
-      req.on("close", () => {
-        if (sessionId) {
+      req.on("close", async () => {
+        const conn = this.connections.get(sessionId);
+        if (conn) {
+          if (conn.server) {
+            try {
+              await conn.server.close();
+            } catch (error) {
+              console.error(`Error closing server for session ${sessionId}:`, error);
+            }
+          }
           this.connections.delete(sessionId);
           console.log(`SSE connection closed: ${sessionId}`);
         }
       });
     } catch (error) {
       console.error("Error handling SSE connection:", error);
-      // Don't write headers if SSE has already started
       if (!res.headersSent) {
         res.writeHead(500);
         res.end("Internal Server Error");
@@ -128,7 +173,7 @@ export class SSETransportServer {
     res: ServerResponse,
   ): Promise<void> {
     try {
-      const url = new URL(req.url || "/", `http://${req.headers.host}`);
+      const url = new URL(req.url || "/", `http://${req.headers.host || 'localhost'}`);
       const sessionId = url.searchParams.get("sessionId");
 
       if (!sessionId) {
@@ -144,31 +189,41 @@ export class SSETransportServer {
         return;
       }
 
-      // Let the transport handle the message
+      // Route post message directly to this connection's isolated transport
       await connection.transport.handlePostMessage(req, res);
     } catch (error) {
       console.error("Error handling POST message:", error);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Internal server error" }));
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Internal server error" }));
+      }
     }
   }
 
   private extractSessionId(transport: SSEServerTransport): string | null {
-    // The SSEServerTransport generates a session ID internally
-    // We need to extract it from the transport instance
-    // This is a bit of a hack, but necessary for routing
     try {
-      // Access the private _sessionId property
-      return (transport as any)._sessionId || null;
+      return transport.sessionId || (transport as any)._sessionId || null;
     } catch {
       return null;
     }
   }
 
-  // This method allows the TransportManager to set up a callback
-  // for when new connections are established
-  onConnection(callback: (transport: Transport) => Promise<void>): void {
+  onConnection(
+    callback: (transport: Transport) => Promise<Server | void>,
+  ): void {
     this.onConnectionCallback = callback;
+  }
+
+  getConnectionCount(): number {
+    return this.connections.size;
+  }
+
+  getConnection(sessionId: string): SSEConnection | undefined {
+    return this.connections.get(sessionId);
+  }
+
+  getAllConnections(): SSEConnection[] {
+    return Array.from(this.connections.values());
   }
 
   // Get the first available transport (for backward compatibility)
@@ -184,13 +239,17 @@ export class SSETransportServer {
 
   async stop(): Promise<void> {
     return new Promise((resolve) => {
-      // Close all active connections
+      // Close all active connections and isolated servers
       for (const connection of this.connections.values()) {
         try {
-          // The transport will close the SSE stream
-          (connection.transport as any).close();
+          if (connection.server) {
+            connection.server.close().catch((err) => {
+              console.error("Error closing session server:", err);
+            });
+          }
+          connection.transport.close();
         } catch (error) {
-          console.error("Error closing connection:", error);
+          console.error("Error closing connection transport:", error);
         }
       }
       this.connections.clear();
