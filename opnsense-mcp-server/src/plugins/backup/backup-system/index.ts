@@ -239,7 +239,7 @@ export default class BackupPlugin extends BasePlugin {
   private async restoreBackup(params: { backupId: string }): Promise<any> {
     try {
       const { backupId } = params;
-      const cleanId = backupId.replace(/\.json$/, '');
+      const cleanId = path.basename(backupId.replace(/\.json$/, ''));
       const filePath = path.join(this.backupDir, `${cleanId}.json`);
 
       if (!fs.existsSync(filePath)) {
