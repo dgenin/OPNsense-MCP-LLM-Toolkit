@@ -5,7 +5,7 @@
  */
 
 import { BasePlugin } from '../../../core/plugin-system/base-plugin.js';
-import { PluginCategory, PluginMetadata, MCPTool, MCPResource, MCPPrompt } from '../../../core/types/plugin.js';
+import { PluginCategory, PluginMetadata, MCPTool, MCPResource, MCPPrompt, HealthStatus } from '../../../core/types/plugin.js';
 import { EventSeverity } from '../../../core/types/events.js';
 
 export default class TrafficShaperPlugin extends BasePlugin {
@@ -89,6 +89,18 @@ export default class TrafficShaperPlugin extends BasePlugin {
         handler: this.createQueue.bind(this),
       },
       {
+        name: 'traffic_delete_queue',
+        description: 'Delete a traffic shaper queue by UUID',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: { type: 'string', description: 'Queue UUID' },
+          },
+          required: ['uuid'],
+        },
+        handler: this.deleteQueue.bind(this),
+      },
+      {
         name: 'traffic_list_rules',
         description: 'List traffic shaper rules',
         inputSchema: { type: 'object', properties: {} },
@@ -110,6 +122,24 @@ export default class TrafficShaperPlugin extends BasePlugin {
           required: ['interface', 'direction', 'target'],
         },
         handler: this.createRule.bind(this),
+      },
+      {
+        name: 'traffic_delete_rule',
+        description: 'Delete a traffic shaper rule by UUID',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: { type: 'string', description: 'Rule UUID' },
+          },
+          required: ['uuid'],
+        },
+        handler: this.deleteRule.bind(this),
+      },
+      {
+        name: 'traffic_apply',
+        description: 'Apply traffic shaper changes and reload QoS service',
+        inputSchema: { type: 'object', properties: {} },
+        handler: this.applyChanges.bind(this),
       },
       {
         name: 'traffic_apply_changes',
@@ -136,7 +166,49 @@ export default class TrafficShaperPlugin extends BasePlugin {
           content: JSON.stringify(await this.getOverview(), null, 2),
         }),
       },
+      {
+        uri: 'traffic://pipes',
+        name: 'Traffic Shaper Pipes',
+        description: 'Configured traffic shaper bandwidth pipes',
+        handler: async () => ({
+          content: JSON.stringify(await this.listPipes({}), null, 2),
+        }),
+      },
+      {
+        uri: 'traffic://queues',
+        name: 'Traffic Shaper Queues',
+        description: 'Configured traffic shaper queues',
+        handler: async () => ({
+          content: JSON.stringify(await this.listQueues({}), null, 2),
+        }),
+      },
+      {
+        uri: 'traffic://rules',
+        name: 'Traffic Shaper Rules',
+        description: 'Configured traffic shaper shaping rules',
+        handler: async () => ({
+          content: JSON.stringify(await this.listRules({}), null, 2),
+        }),
+      },
     ];
+  }
+
+  protected async onHealthCheck(): Promise<HealthStatus> {
+    try {
+      await this.listPipes({});
+      return {
+        healthy: true,
+        status: 'healthy',
+        timestamp: new Date(),
+      };
+    } catch (error) {
+      return {
+        healthy: false,
+        status: 'unhealthy',
+        message: error instanceof Error ? error.message : 'Traffic shaper health check failed',
+        timestamp: new Date(),
+      };
+    }
   }
 
   getPrompts(): MCPPrompt[] {
@@ -147,12 +219,14 @@ export default class TrafficShaperPlugin extends BasePlugin {
     return ['core-network'];
   }
 
-  private async listPipes(params: {}): Promise<any> {
+  private async listPipes(params: {} = {}): Promise<any> {
     try {
       const response = await this.api.get('/api/trafficshaper/settings/searchPipes');
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
       return {
-        pipes: response.data?.rows || [],
-        count: response.data?.rowCount || 0,
+        pipes: rows,
+        count,
       };
     } catch (error) {
       this.logger.error('Error listing pipes:', error);
@@ -176,15 +250,18 @@ export default class TrafficShaperPlugin extends BasePlugin {
         },
       });
 
-      if (response.data?.result === 'saved') {
+      const uuid = response?.data?.uuid || response?.uuid;
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved' || uuid) {
         this.emit('traffic.pipe.created', {
-          uuid: response.data.uuid,
+          uuid,
           bandwidth: params.bandwidth,
         });
 
         return {
           success: true,
-          uuid: response.data.uuid,
+          uuid,
           message: 'Traffic shaper pipe created',
         };
       }
@@ -205,7 +282,8 @@ export default class TrafficShaperPlugin extends BasePlugin {
         },
       });
 
-      if (response.data?.result === 'saved') {
+      const result = response?.data?.result || response?.result;
+      if (result === 'saved' || response?.status === 'ok') {
         this.emit('traffic.pipe.updated', { uuid: params.uuid });
         return { success: true, message: 'Pipe updated successfully' };
       }
@@ -220,8 +298,9 @@ export default class TrafficShaperPlugin extends BasePlugin {
   private async deletePipe(params: { uuid: string }): Promise<any> {
     try {
       const response = await this.api.post(`/api/trafficshaper/settings/delPipe/${params.uuid}`);
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'deleted') {
+      if (result === 'deleted' || response?.status === 'ok') {
         this.emit('traffic.pipe.deleted', { uuid: params.uuid });
         return { success: true, message: 'Pipe deleted successfully' };
       }
@@ -233,12 +312,14 @@ export default class TrafficShaperPlugin extends BasePlugin {
     }
   }
 
-  private async listQueues(params: {}): Promise<any> {
+  private async listQueues(params: {} = {}): Promise<any> {
     try {
       const response = await this.api.get('/api/trafficshaper/settings/searchQueues');
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
       return {
-        queues: response.data?.rows || [],
-        count: response.data?.rowCount || 0,
+        queues: rows,
+        count,
       };
     } catch (error) {
       this.logger.error('Error listing queues:', error);
@@ -256,15 +337,18 @@ export default class TrafficShaperPlugin extends BasePlugin {
         },
       });
 
-      if (response.data?.result === 'saved') {
+      const uuid = response?.data?.uuid || response?.uuid;
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved' || uuid) {
         this.emit('traffic.queue.created', {
-          uuid: response.data.uuid,
+          uuid,
           pipe: params.pipe,
         });
 
         return {
           success: true,
-          uuid: response.data.uuid,
+          uuid,
           message: 'Queue created successfully',
         };
       }
@@ -276,12 +360,31 @@ export default class TrafficShaperPlugin extends BasePlugin {
     }
   }
 
-  private async listRules(params: {}): Promise<any> {
+  private async deleteQueue(params: { uuid: string }): Promise<any> {
+    try {
+      const response = await this.api.post(`/api/trafficshaper/settings/delQueue/${params.uuid}`);
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'deleted' || response?.status === 'ok') {
+        this.emit('traffic.queue.deleted', { uuid: params.uuid });
+        return { success: true, message: 'Queue deleted successfully' };
+      }
+
+      throw new Error('Failed to delete queue');
+    } catch (error) {
+      this.logger.error(`Error deleting queue ${params.uuid}:`, error);
+      throw error;
+    }
+  }
+
+  private async listRules(params: {} = {}): Promise<any> {
     try {
       const response = await this.api.get('/api/trafficshaper/settings/searchRules');
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
       return {
-        rules: response.data?.rows || [],
-        count: response.data?.rowCount || 0,
+        rules: rows,
+        count,
       };
     } catch (error) {
       this.logger.error('Error listing rules:', error);
@@ -309,15 +412,18 @@ export default class TrafficShaperPlugin extends BasePlugin {
         },
       });
 
-      if (response.data?.result === 'saved') {
+      const uuid = response?.data?.uuid || response?.uuid;
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved' || uuid) {
         this.emit('traffic.rule.created', {
-          uuid: response.data.uuid,
+          uuid,
           interface: params.interface,
         });
 
         return {
           success: true,
-          uuid: response.data.uuid,
+          uuid,
           message: 'Traffic shaper rule created',
         };
       }
@@ -325,6 +431,23 @@ export default class TrafficShaperPlugin extends BasePlugin {
       throw new Error('Failed to create rule');
     } catch (error) {
       this.logger.error('Error creating rule:', error);
+      throw error;
+    }
+  }
+
+  private async deleteRule(params: { uuid: string }): Promise<any> {
+    try {
+      const response = await this.api.post(`/api/trafficshaper/settings/delRule/${params.uuid}`);
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'deleted' || response?.status === 'ok') {
+        this.emit('traffic.rule.deleted', { uuid: params.uuid });
+        return { success: true, message: 'Traffic shaper rule deleted successfully' };
+      }
+
+      throw new Error('Failed to delete rule');
+    } catch (error) {
+      this.logger.error(`Error deleting rule ${params.uuid}:`, error);
       throw error;
     }
   }
@@ -338,7 +461,7 @@ export default class TrafficShaperPlugin extends BasePlugin {
       return {
         success: true,
         message: 'Traffic shaper changes applied',
-        status: response.data?.status || 'ok',
+        status: response?.status || response?.data?.status || 'ok',
       };
     } catch (error) {
       this.logger.error('Error applying changes:', error);

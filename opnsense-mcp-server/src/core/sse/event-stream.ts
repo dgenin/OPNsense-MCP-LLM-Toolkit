@@ -28,6 +28,7 @@ export class EventStreamManager {
   private eventBus: EventBus;
   private logger: Logger;
   private subscriptionId?: string;
+  private heartbeatTimer?: NodeJS.Timeout;
 
   constructor(eventBus: EventBus, logger: Logger) {
     this.eventBus = eventBus;
@@ -50,8 +51,14 @@ export class EventStreamManager {
    * Stop listening to event bus
    */
   stop(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
+
     if (this.subscriptionId) {
       this.eventBus.unsubscribe(this.subscriptionId);
+      this.subscriptionId = undefined;
     }
 
     // Close all client connections
@@ -91,8 +98,11 @@ export class EventStreamManager {
       },
     });
 
-    // Handle client disconnect
+    // Handle client disconnect and errors cleanly
     res.on('close', () => {
+      this.removeClient(clientId);
+    });
+    res.on('error', () => {
       this.removeClient(clientId);
     });
 
@@ -195,9 +205,13 @@ export class EventStreamManager {
    * Start heartbeat interval
    */
   startHeartbeat(interval: number = 30000): NodeJS.Timeout {
-    return setInterval(() => {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+    }
+    this.heartbeatTimer = setInterval(() => {
       this.sendHeartbeat();
     }, interval);
+    return this.heartbeatTimer;
   }
 
   /**
@@ -227,9 +241,11 @@ export class EventStreamManager {
       }
     }
 
-    // Check sources
+    // Check sources / category
     if (filter.sources && filter.sources.length > 0) {
-      if (!event.source || !filter.sources.includes(event.source)) {
+      const matchesSource = event.source && filter.sources.includes(event.source);
+      const matchesPrefix = filter.sources.some(s => event.type.startsWith(`${s}.`));
+      if (!matchesSource && !matchesPrefix) {
         return false;
       }
     }
