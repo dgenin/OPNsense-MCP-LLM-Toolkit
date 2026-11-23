@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "id": "backup-system",
+    "name": "System Backup Plugin",
+    "version": "1.0.0",
+    "description": "OPNsense configuration backup, archive listing, and restore management",
+    "category": "backup",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["backup", "restore", "config", "system", "archive"],
+    "homepage": "https://github.com/vespo92/OPNSenseMCP",
+    "license": "MIT"
+  },
+  "config": {
+    "backupPath": "./backups"
+  },
+  "dependencies": []
+}

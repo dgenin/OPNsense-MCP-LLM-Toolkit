@@ -60,22 +60,23 @@ export default class CertificatePlugin extends BasePlugin {
         handler: this.getCertificate.bind(this),
       },
       {
-        name: 'cert_import',
-        description: 'Import a certificate',
+        name: 'cert_create',
+        description: 'Create or import a certificate',
         inputSchema: {
           type: 'object',
           properties: {
             certificate: { type: 'string', description: 'PEM-encoded certificate' },
             privateKey: { type: 'string', description: 'PEM-encoded private key' },
             description: { type: 'string', description: 'Certificate description' },
+            name: { type: 'string', description: 'Certificate name/description' },
           },
-          required: ['certificate', 'privateKey', 'description'],
+          required: ['certificate'],
         },
         handler: this.importCertificate.bind(this),
       },
       {
-        name: 'cert_delete',
-        description: 'Delete a certificate',
+        name: 'cert_revoke',
+        description: 'Revoke or delete a certificate by UUID',
         inputSchema: {
           type: 'object',
           properties: {
@@ -86,8 +87,26 @@ export default class CertificatePlugin extends BasePlugin {
         handler: this.deleteCertificate.bind(this),
       },
       {
-        name: 'cert_letsencrypt_request',
-        description: 'Request a Let\'s Encrypt certificate',
+        name: 'cert_check_expiring',
+        description: 'Check certificate expiration status and identify expiring certificates (< 30 days)',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            uuid: { type: 'string', description: 'Certificate UUID (optional, checks all if omitted)' },
+            warningDays: { type: 'number', description: 'Days before expiry to warn (default: 30)' },
+          },
+        },
+        handler: this.checkExpiry.bind(this),
+      },
+      {
+        name: 'acme_list_certificates',
+        description: 'List all ACME (Let\'s Encrypt) certificates',
+        inputSchema: { type: 'object', properties: {} },
+        handler: this.listAcmeCertificates.bind(this),
+      },
+      {
+        name: 'acme_issue_certificate',
+        description: 'Issue or request an ACME (Let\'s Encrypt) certificate',
         inputSchema: {
           type: 'object',
           properties: {
@@ -100,8 +119,8 @@ export default class CertificatePlugin extends BasePlugin {
         handler: this.requestLetsEncrypt.bind(this),
       },
       {
-        name: 'cert_letsencrypt_renew',
-        description: 'Renew a Let\'s Encrypt certificate',
+        name: 'acme_renew_certificate',
+        description: 'Renew an ACME (Let\'s Encrypt) certificate by UUID',
         inputSchema: {
           type: 'object',
           properties: {
@@ -110,18 +129,6 @@ export default class CertificatePlugin extends BasePlugin {
           required: ['uuid'],
         },
         handler: this.renewLetsEncrypt.bind(this),
-      },
-      {
-        name: 'cert_check_expiry',
-        description: 'Check certificate expiration status',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            uuid: { type: 'string', description: 'Certificate UUID (optional, checks all if omitted)' },
-            warningDays: { type: 'number', description: 'Days before expiry to warn' },
-          },
-        },
-        handler: this.checkExpiry.bind(this),
       },
       {
         name: 'cert_generate_csr',
@@ -169,13 +176,15 @@ export default class CertificatePlugin extends BasePlugin {
     return [];
   }
 
-  private async listCertificates(params: {}): Promise<any> {
+  private async listCertificates(params: {} = {}): Promise<any> {
     try {
       const response = await this.api.get('/api/trust/cert/search');
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
 
       return {
-        certificates: response.data?.rows || [],
-        count: response.data?.rowCount || 0,
+        certificates: rows,
+        count,
       };
     } catch (error) {
       this.logger.error('Error listing certificates:', error);
@@ -186,8 +195,7 @@ export default class CertificatePlugin extends BasePlugin {
   private async getCertificate(params: { uuid: string }): Promise<any> {
     try {
       const response = await this.api.get(`/api/trust/cert/get/${params.uuid}`);
-
-      return response.data?.cert || {};
+      return response?.data?.cert || response?.cert || response?.data || response;
     } catch (error) {
       this.logger.error(`Error getting certificate ${params.uuid}:`, error);
       throw error;
@@ -196,28 +204,33 @@ export default class CertificatePlugin extends BasePlugin {
 
   private async importCertificate(params: {
     certificate: string;
-    privateKey: string;
-    description: string;
+    privateKey?: string;
+    description?: string;
+    name?: string;
   }): Promise<any> {
     try {
+      const descr = params.description || params.name || 'Imported Certificate';
       const response = await this.api.post('/api/trust/cert/import', {
         cert: {
           crt: params.certificate,
-          prv: params.privateKey,
-          descr: params.description,
+          prv: params.privateKey || '',
+          descr,
         },
       });
 
-      if (response.data?.result === 'saved') {
+      const uuid = response?.data?.uuid || response?.uuid;
+      const result = response?.data?.result || response?.result;
+
+      if (result === 'saved' || uuid) {
         this.emit('cert.imported', {
-          uuid: response.data.uuid,
-          description: params.description,
+          uuid,
+          description: descr,
         });
 
         return {
           success: true,
-          uuid: response.data.uuid,
-          message: 'Certificate imported successfully',
+          uuid,
+          message: 'Certificate created/imported successfully',
         };
       }
 
@@ -231,13 +244,14 @@ export default class CertificatePlugin extends BasePlugin {
   private async deleteCertificate(params: { uuid: string }): Promise<any> {
     try {
       const response = await this.api.post(`/api/trust/cert/del/${params.uuid}`);
+      const result = response?.data?.result || response?.result;
 
-      if (response.data?.result === 'deleted') {
+      if (result === 'deleted' || response?.status === 'ok') {
         this.emit('cert.deleted', { uuid: params.uuid });
 
         return {
           success: true,
-          message: 'Certificate deleted successfully',
+          message: 'Certificate deleted/revoked successfully',
         };
       }
 
@@ -245,6 +259,26 @@ export default class CertificatePlugin extends BasePlugin {
     } catch (error) {
       this.logger.error(`Error deleting certificate ${params.uuid}:`, error);
       throw error;
+    }
+  }
+
+  private async listAcmeCertificates(params: {} = {}): Promise<any> {
+    try {
+      try {
+        const response = await this.api.post('/api/acmeclient/certificates/search', {
+          current: 1,
+          rowCount: -1,
+        });
+        const rows = response?.data?.rows || response?.rows || [];
+        return { certificates: rows, count: rows.length };
+      } catch {
+        const response = await this.api.get('/api/letsencrypt/acme/search');
+        const rows = response?.data?.rows || response?.rows || [];
+        return { certificates: rows, count: rows.length };
+      }
+    } catch (error) {
+      this.logger.error('Error listing ACME certificates:', error);
+      return { certificates: [], count: 0 };
     }
   }
 
@@ -325,6 +359,12 @@ export default class CertificatePlugin extends BasePlugin {
               (expiryDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)
             );
             expiring.push({ ...cert, daysUntilExpiry });
+
+            this.emit('security.cert.expiring', {
+              uuid: cert.uuid,
+              description: cert.descr,
+              daysUntilExpiry,
+            });
 
             this.context.eventBus.createEvent(
               EventType.CERT_EXPIRING,

@@ -161,7 +161,9 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
       },
       plugins: {
         autoLoad: true,
-        directory: process.env.PLUGINS_DIRECTORY || './src/plugins',
+        directory:
+          process.env.PLUGINS_DIRECTORY ||
+          (import.meta.url.endsWith('.js') ? './dist/plugins' : './src/plugins'),
         enabled: process.env.PLUGINS_ENABLED
           ? process.env.PLUGINS_ENABLED.split(',').map((s) => s.trim())
           : undefined,

@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "id": "vpn-wireguard",
+    "name": "WireGuard VPN Plugin",
+    "version": "1.0.0",
+    "description": "WireGuard server and peer management with keypair generation and handshake diagnostics",
+    "category": "vpn",
+    "author": "OPNsense MCP Team",
+    "enabled": true,
+    "tags": ["vpn", "wireguard", "tunnel", "peer", "crypto"],
+    "homepage": "https://github.com/vespo92/OPNSenseMCP",
+    "license": "MIT"
+  },
+  "config": {},
+  "dependencies": ["core-network", "core-firewall"]
+}

@@ -82,6 +82,11 @@ describe('Core Network Plugin', () => {
         createTool!.handler({ if: 'igc0', tag: '5000' })
       ).rejects.toThrow('between 1 and 4094');
 
+      // Non-integer tag validation (F-02)
+      await expect(
+        createTool!.handler({ if: 'igc0', tag: '10abc' })
+      ).rejects.toThrow('Must be an integer between 1 and 4094');
+
       // Successful creation with deferred apply
       const resDeferred = await createTool!.handler({
         if: 'igc0',

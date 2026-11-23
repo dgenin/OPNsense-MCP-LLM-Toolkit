@@ -197,10 +197,13 @@ export default class IDSPlugin extends BasePlugin {
   private async getStatus(params: {}): Promise<any> {
     try {
       const response = await this.api.get('/api/ids/service/status');
+      const data = response?.data || response;
+      const isRunning = data?.running === 'true' || data?.running === true || data?.status === 'running';
+      const isEnabled = data?.enabled === 'true' || data?.enabled === true || data?.status === 'enabled' || data?.status === 'ok';
       return {
-        running: response.data?.running === 'true',
-        enabled: response.data?.enabled === 'true',
-        status: response.data,
+        running: isRunning,
+        enabled: isEnabled,
+        status: data,
       };
     } catch (error) {
       this.logger.error('Error getting IDS status:', error);
@@ -259,29 +262,42 @@ export default class IDSPlugin extends BasePlugin {
     }
   }
 
+  private async fetchAlertLogs(): Promise<any[]> {
+    try {
+      const response = await this.api.get('/api/ids/service/getAlertLogs');
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      for (const row of rows) {
+        const id = String(row.id || row.uuid || row.filepos || `${row.timestamp}-${row.src_ip}-${row.alert}`);
+        this.alertCache.set(id, { id, ...row });
+      }
+      return Array.from(this.alertCache.values());
+    } catch (error) {
+      this.logger.warn('Could not fetch live IDS alert logs, falling back to cache:', error);
+      return Array.from(this.alertCache.values());
+    }
+  }
+
   private async listAlerts(params: { limit?: number; severity?: string; category?: string }): Promise<any> {
     try {
-      // In real implementation, this would call OPNsense IDS alerts API
-      const alerts = Array.from(this.alertCache.values());
-
-      let filtered = alerts;
+      let alerts = await this.fetchAlertLogs();
 
       if (params.severity) {
-        filtered = filtered.filter(a => a.severity === params.severity);
+        alerts = alerts.filter(a => a.severity === params.severity || a.alert_level === params.severity);
       }
 
       if (params.category) {
-        filtered = filtered.filter(a => a.category === params.category);
+        alerts = alerts.filter(a => a.category === params.category || a.classtype === params.category);
       }
 
-      if (params.limit) {
-        filtered = filtered.slice(0, params.limit);
+      const total = alerts.length;
+      if (params.limit && params.limit > 0) {
+        alerts = alerts.slice(0, params.limit);
       }
 
       return {
-        alerts: filtered,
-        count: filtered.length,
-        total: alerts.length,
+        alerts,
+        count: alerts.length,
+        total,
       };
     } catch (error) {
       this.logger.error('Error listing alerts:', error);
@@ -291,7 +307,11 @@ export default class IDSPlugin extends BasePlugin {
 
   private async getAlert(params: { alertId: string }): Promise<any> {
     try {
-      const alert = this.alertCache.get(params.alertId);
+      let alert = this.alertCache.get(params.alertId);
+      if (!alert) {
+        await this.fetchAlertLogs();
+        alert = this.alertCache.get(params.alertId);
+      }
 
       if (!alert) {
         throw new Error(`Alert not found: ${params.alertId}`);
@@ -437,12 +457,36 @@ export default class IDSPlugin extends BasePlugin {
     }
   }
 
+  /**
+   * Poll live alert logs from IDS service and emit security.ids.alert on eventBus
+   */
+  async pollAlertLogs(): Promise<any[]> {
+    const alerts = await this.fetchAlertLogs();
+    if (alerts.length > 0) {
+      this.emit('security.ids.alert', {
+        alerts,
+        count: alerts.length,
+        timestamp: new Date(),
+      });
+
+      this.context.eventBus.createEvent(
+        EventType.IDS_ALERT,
+        this.metadata.id,
+        { count: alerts.length, latestAlert: alerts[0] },
+        EventSeverity.WARNING,
+        'security'
+      );
+    }
+    return alerts;
+  }
+
   private startAlertMonitoring(): void {
     const interval = this.context.config.monitorInterval || 30000;
 
     this.alertMonitorTimer = setInterval(async () => {
       try {
-        // Simulate alert monitoring (in real impl, would poll IDS API)
+        await this.pollAlertLogs();
+
         const stats = await this.getStatistics({});
 
         this.context.eventBus.createEvent(
@@ -452,17 +496,6 @@ export default class IDSPlugin extends BasePlugin {
           EventSeverity.DEBUG,
           'security'
         );
-
-        // Check for critical alerts
-        if (stats.bySeverity.critical > 0) {
-          this.context.eventBus.createEvent(
-            EventType.IDS_ALERT,
-            this.metadata.id,
-            { severity: 'critical', count: stats.bySeverity.critical },
-            EventSeverity.CRITICAL,
-            'security'
-          );
-        }
       } catch (error) {
         this.logger.error('Error in alert monitoring:', error);
       }
