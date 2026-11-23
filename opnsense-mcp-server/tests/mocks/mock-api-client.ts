@@ -52,12 +52,17 @@ export class MockAPIClient extends OPNSenseAPIClient {
   private matchRoute(routes: RouteHandler[], path: string): RouteHandler | undefined {
     const norm = (p: string) => (p.startsWith('/api') ? p.slice(4) : p);
     const normalizedTarget = norm(path);
-    return routes.find(r => {
+    for (let i = routes.length - 1; i >= 0; i--) {
+      const r = routes[i];
       if (typeof r.path === 'string') {
-        return r.path === path || norm(r.path) === normalizedTarget;
+        if (r.path === path || norm(r.path) === normalizedTarget) {
+          return r;
+        }
+      } else if (r.path.test(path)) {
+        return r;
       }
-      return r.path.test(path);
-    });
+    }
+    return undefined;
   }
 
   override async get<T = any>(path: string): Promise<T> {

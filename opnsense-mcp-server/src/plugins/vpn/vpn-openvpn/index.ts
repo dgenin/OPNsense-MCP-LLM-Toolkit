@@ -49,10 +49,34 @@ export default class OpenVPNPlugin extends BasePlugin {
         handler: this.listServers.bind(this),
       },
       {
+        name: 'openvpn_get_server_status',
+        description: 'Get status and active connection metrics for OpenVPN server instances',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            serverId: { type: 'string', description: 'Optional OpenVPN server UUID' },
+          },
+        },
+        handler: this.getServerStatus.bind(this),
+      },
+      {
         name: 'openvpn_list_clients',
-        description: 'List all OpenVPN client configurations',
+        description: 'List all OpenVPN client configurations or active client sessions',
         inputSchema: { type: 'object', properties: {} },
         handler: this.listClients.bind(this),
+      },
+      {
+        name: 'openvpn_kill_client_session',
+        description: 'Terminate an active OpenVPN client session',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sessionId: { type: 'string', description: 'Session ID or common name of client session to kill' },
+            serverId: { type: 'string', description: 'Optional server instance UUID' },
+          },
+          required: ['sessionId'],
+        },
+        handler: this.killClientSession.bind(this),
       },
       {
         name: 'openvpn_get_connections',
@@ -64,19 +88,6 @@ export default class OpenVPNPlugin extends BasePlugin {
           },
         },
         handler: this.getConnections.bind(this),
-      },
-      {
-        name: 'openvpn_disconnect_client',
-        description: 'Disconnect a specific VPN client',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            serverId: { type: 'string' },
-            clientId: { type: 'string' },
-          },
-          required: ['serverId', 'clientId'],
-        },
-        handler: this.disconnectClient.bind(this),
       },
       {
         name: 'openvpn_create_server',
@@ -121,7 +132,9 @@ export default class OpenVPNPlugin extends BasePlugin {
   private async listServers(): Promise<any> {
     try {
       const response = await this.api.get('/api/openvpn/instances/searchServers');
-      return { servers: response.data?.rows || [], count: response.data?.rowCount || 0 };
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
+      return { servers: rows, count };
     } catch (error) {
       this.logger.error('Error listing OpenVPN servers:', error);
       throw error;
@@ -131,16 +144,103 @@ export default class OpenVPNPlugin extends BasePlugin {
   private async listClients(): Promise<any> {
     try {
       const response = await this.api.get('/api/openvpn/instances/searchClients');
-      return { clients: response.data?.rows || [], count: response.data?.rowCount || 0 };
+      const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
+      const count = response?.data?.rowCount || response?.rowCount || rows.length;
+      return { clients: rows, count };
     } catch (error) {
       this.logger.error('Error listing OpenVPN clients:', error);
       throw error;
     }
   }
 
+  private async getServerStatus(params: { serverId?: string } = {}): Promise<any> {
+    try {
+      const response = await this.api.get('/api/openvpn/service/status');
+      return {
+        running: response?.status === 'running' || response?.data?.status === 'running',
+        status: response?.data || response,
+        serverId: params.serverId,
+      };
+    } catch (error) {
+      this.logger.error('Error getting OpenVPN server status:', error);
+      throw error;
+    }
+  }
+
+  private async killClientSession(params: { sessionId: string; serverId?: string }): Promise<any> {
+    try {
+      try {
+        await this.api.post('/api/openvpn/service/killSession', {
+          sessionId: params.sessionId,
+          serverId: params.serverId,
+        });
+      } catch {
+        // Fallback endpoint if applicable
+        await this.api.post(`/api/openvpn/service/killClient/${params.sessionId}`);
+      }
+
+      this.connectionCache.delete(params.sessionId);
+
+      this.emit('vpn.client.disconnected', {
+        sessionId: params.sessionId,
+        serverId: params.serverId,
+        timestamp: new Date(),
+      });
+
+      return {
+        success: true,
+        sessionId: params.sessionId,
+        message: `OpenVPN client session ${params.sessionId} terminated`,
+      };
+    } catch (error) {
+      this.logger.error(`Error killing OpenVPN client session ${params.sessionId}:`, error);
+      throw error;
+    }
+  }
+
+  async pollSessions(): Promise<{ connected: any[]; disconnected: any[] }> {
+    let currentSessions: any[] = [];
+    try {
+      const res = await this.api.get('/api/openvpn/service/searchSessions');
+      currentSessions = res?.data?.rows || res?.rows || (Array.isArray(res) ? res : []);
+    } catch {
+      currentSessions = Array.from(this.connectionCache.values());
+    }
+
+    const currentMap = new Map<string, any>();
+    const connected: any[] = [];
+    const disconnected: any[] = [];
+
+    for (const session of currentSessions) {
+      const id = String(session.id || session.sessionId || session.common_name || session.real_address);
+      currentMap.set(id, session);
+      if (!this.connectionCache.has(id)) {
+        connected.push(session);
+        this.emit('vpn.client.connected', {
+          session,
+          sessionId: id,
+          timestamp: new Date(),
+        });
+      }
+    }
+
+    for (const [id, oldSession] of this.connectionCache.entries()) {
+      if (!currentMap.has(id)) {
+        disconnected.push(oldSession);
+        this.emit('vpn.client.disconnected', {
+          session: oldSession,
+          sessionId: id,
+          timestamp: new Date(),
+        });
+      }
+    }
+
+    this.connectionCache = currentMap;
+    return { connected, disconnected };
+  }
+
   private async getConnections(params: { serverId?: string }): Promise<any> {
     try {
-      // This would call the OpenVPN status API
       const connections = Array.from(this.connectionCache.values());
 
       if (params.serverId) {
@@ -155,19 +255,7 @@ export default class OpenVPNPlugin extends BasePlugin {
   }
 
   private async disconnectClient(params: { serverId: string; clientId: string }): Promise<any> {
-    try {
-      // Emit disconnect event
-      this.emit('vpn.client.disconnected', {
-        serverId: params.serverId,
-        clientId: params.clientId,
-        timestamp: new Date(),
-      });
-
-      return { success: true, message: 'Client disconnected' };
-    } catch (error) {
-      this.logger.error('Error disconnecting client:', error);
-      throw error;
-    }
+    return this.killClientSession({ sessionId: params.clientId, serverId: params.serverId });
   }
 
   private async createServer(params: any): Promise<any> {
@@ -210,6 +298,7 @@ export default class OpenVPNPlugin extends BasePlugin {
 
     this.monitorTimer = setInterval(async () => {
       try {
+        await this.pollSessions();
         const status = await this.getStatus();
 
         this.context.eventBus.createEvent(

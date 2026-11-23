@@ -41,7 +41,7 @@ export default class SystemMonitoringPlugin extends BasePlugin {
     return [
       {
         name: 'monitoring_get_metrics',
-        description: 'Get current system metrics',
+        description: 'Get current system metrics (CPU, memory, disk, network)',
         inputSchema: { type: 'object', properties: {} },
         handler: this.getMetrics.bind(this),
       },
@@ -62,6 +62,18 @@ export default class SystemMonitoringPlugin extends BasePlugin {
         description: 'Get disk usage statistics',
         inputSchema: { type: 'object', properties: {} },
         handler: this.getDiskUsage.bind(this),
+      },
+      {
+        name: 'monitoring_get_system_status',
+        description: 'Get overall OPNsense system status and resource health',
+        inputSchema: { type: 'object', properties: {} },
+        handler: this.getSystemStatus.bind(this),
+      },
+      {
+        name: 'gateway_status',
+        description: 'Inspect status, latency (RTT), and packet loss of all configured routing gateways',
+        inputSchema: { type: 'object', properties: {} },
+        handler: this.getGatewayStatus.bind(this),
       },
       {
         name: 'monitoring_get_network_stats',
@@ -120,70 +132,163 @@ export default class SystemMonitoringPlugin extends BasePlugin {
     }
   }
 
-  private async getCPUUsage(params: {}): Promise<any> {
+  private async getCPUUsage(params: {} = {}): Promise<any> {
     try {
-      // Call OPNsense system API for CPU stats
-      const response = await this.ssh.execute('top -b -n 1 | grep "CPU:"');
-      // Parse response and return CPU usage
-      return { usage: 0, cores: 1, loadAverage: [0, 0, 0] };
+      const response = await this.api.get('/api/diagnostics/system/systemResources');
+      const cpu = response?.data?.cpu || response?.cpu;
+      if (cpu !== undefined) {
+        return {
+          usage: typeof cpu === 'number' ? cpu : (cpu.usage || 0),
+          cores: cpu.cores || 1,
+          loadAverage: cpu.loadAverage || [0, 0, 0],
+        };
+      }
+    } catch {
+      // Fallback to SSH or defaults
+    }
+
+    try {
+      if (this.ssh && typeof this.ssh.execute === 'function') {
+        const response = await this.ssh.execute('top -b -n 1 | grep "CPU:"');
+        return { usage: 0, cores: 1, loadAverage: [0, 0, 0] };
+      }
+    } catch {
+      // Ignore
+    }
+
+    return { usage: 0, cores: 1, loadAverage: [0, 0, 0] };
+  }
+
+  private async getMemoryUsage(params: {} = {}): Promise<any> {
+    try {
+      const response = await this.api.get('/api/diagnostics/system/systemResources');
+      const mem = response?.data?.memory || response?.memory;
+      if (mem !== undefined) {
+        return {
+          total: mem.total || 0,
+          used: mem.used || 0,
+          free: mem.free || 0,
+          percentage: typeof mem === 'number' ? mem : (mem.percentage || 0),
+        };
+      }
+    } catch {
+      // Fallback to SSH or defaults
+    }
+
+    try {
+      if (this.ssh && typeof this.ssh.execute === 'function') {
+        const response = await this.ssh.execute('sysctl hw.physmem vm.stats.vm.v_free_count');
+        return { total: 0, used: 0, free: 0, percentage: 0 };
+      }
+    } catch {
+      // Ignore
+    }
+
+    return { total: 0, used: 0, free: 0, percentage: 0 };
+  }
+
+  private async getDiskUsage(params: {} = {}): Promise<any> {
+    try {
+      const response = await this.api.get('/api/diagnostics/system/systemDisk');
+      const disk = response?.data?.disk || response?.disk || response?.data?.devices?.[0];
+      if (disk !== undefined) {
+        return {
+          total: disk.total || 0,
+          used: disk.used || 0,
+          free: disk.free || 0,
+          percentage: disk.percentage || 0,
+        };
+      }
+    } catch {
+      // Fallback
+    }
+
+    return { total: 0, used: 0, free: 0, percentage: 0 };
+  }
+
+  private async getSystemStatus(params: {} = {}): Promise<any> {
+    try {
+      const response = await this.api.get('/api/core/system/status');
+      return {
+        status: response?.data || response || { status: 'ok' },
+        timestamp: new Date(),
+      };
     } catch (error) {
-      return { usage: 0, cores: 1, loadAverage: [0, 0, 0] };
+      this.logger.error('Error getting system status:', error);
+      throw error;
     }
   }
 
-  private async getMemoryUsage(params: {}): Promise<any> {
+  private async getGatewayStatus(params: {} = {}): Promise<any> {
     try {
-      const response = await this.ssh.execute('sysctl hw.physmem vm.stats.vm.v_free_count');
-      // Parse response
-      return { total: 0, used: 0, free: 0, percentage: 0 };
+      const response = await this.api.get('/api/routes/gateway/status');
+      const items = response?.data?.items || response?.items || (Array.isArray(response) ? response : []);
+      return {
+        gateways: items,
+        count: Array.isArray(items) ? items.length : 0,
+        timestamp: new Date(),
+      };
     } catch (error) {
-      return { total: 0, used: 0, free: 0, percentage: 0 };
+      this.logger.error('Error getting gateway status:', error);
+      throw error;
     }
   }
 
-  private async getDiskUsage(params: {}): Promise<any> {
+  private async getNetworkStats(params: {} = {}): Promise<any> {
     try {
-      const response = await this.ssh.execute('df -h /');
-      // Parse response
-      return { total: 0, used: 0, free: 0, percentage: 0 };
-    } catch (error) {
-      return { total: 0, used: 0, free: 0, percentage: 0 };
+      if (this.ssh && typeof this.ssh.execute === 'function') {
+        const response = await this.ssh.execute('netstat -I -b -n');
+        return { interfaces: {} };
+      }
+    } catch {
+      // Ignore
     }
+    return { interfaces: {} };
   }
 
-  private async getNetworkStats(params: {}): Promise<any> {
-    try {
-      const response = await this.ssh.execute('netstat -I -b -n');
-      // Parse response
-      return { interfaces: {} };
-    } catch (error) {
-      return { interfaces: {} };
-    }
-  }
+  checkThresholds(metrics: any): void {
+    const cpuThreshold = this.context?.config?.alertThresholds?.cpu ?? 85;
+    const memThreshold = this.context?.config?.alertThresholds?.memory ?? 90;
+    const diskThreshold = this.context?.config?.alertThresholds?.disk ?? 85;
 
-  private checkThresholds(metrics: any): void {
-    if (!this.context.config.enableAlerts) return;
+    const cpuUsage = Number(metrics?.cpu?.usage ?? 0);
+    const memPercentage = Number(metrics?.memory?.percentage ?? 0);
+    const diskPercentage = Number(metrics?.disk?.percentage ?? 0);
 
-    const thresholds = this.context.config.alertThresholds;
-
-    if (metrics.cpu.usage > thresholds.cpu) {
+    if (cpuUsage > cpuThreshold) {
       this.emit('monitor.cpu.high', {
-        current: metrics.cpu.usage,
-        threshold: thresholds.cpu,
+        current: cpuUsage,
+        threshold: cpuThreshold,
       });
+
+      this.context?.eventBus?.createEvent(
+        'monitor.cpu.high' as any,
+        this.metadata.id,
+        { current: cpuUsage, threshold: cpuThreshold },
+        EventSeverity.WARNING,
+        'monitoring'
+      );
     }
 
-    if (metrics.memory.percentage > thresholds.memory) {
+    if (memPercentage > memThreshold) {
       this.emit('monitor.memory.high', {
-        current: metrics.memory.percentage,
-        threshold: thresholds.memory,
+        current: memPercentage,
+        threshold: memThreshold,
       });
+
+      this.context?.eventBus?.createEvent(
+        'monitor.memory.high' as any,
+        this.metadata.id,
+        { current: memPercentage, threshold: memThreshold },
+        EventSeverity.WARNING,
+        'monitoring'
+      );
     }
 
-    if (metrics.disk.percentage > thresholds.disk) {
+    if (diskPercentage > diskThreshold) {
       this.emit('monitor.disk.high', {
-        current: metrics.disk.percentage,
-        threshold: thresholds.disk,
+        current: diskPercentage,
+        threshold: diskThreshold,
       });
     }
   }

@@ -55,6 +55,7 @@ tmp/
 *.bak
 backup/
 !src/resources/backup/
+!src/plugins/backup/
 
 # Cache
 .cache/

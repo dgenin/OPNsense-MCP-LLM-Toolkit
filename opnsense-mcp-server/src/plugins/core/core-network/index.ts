@@ -320,9 +320,13 @@ export default class NetworkPlugin extends BasePlugin {
     try {
       const { apply = true, ...vlanData } = params;
 
-      // Validate tag range
-      const tagNum = parseInt(vlanData.tag, 10);
-      if (isNaN(tagNum) || tagNum < 1 || tagNum > 4094) {
+      // Validate tag range strictly as integer
+      const tagStr = String(vlanData.tag).trim();
+      if (!/^\d+$/.test(tagStr)) {
+        throw new Error(`Invalid VLAN tag: ${vlanData.tag}. Must be an integer between 1 and 4094.`);
+      }
+      const tagNum = parseInt(tagStr, 10);
+      if (tagNum < 1 || tagNum > 4094) {
         throw new Error(`Invalid VLAN tag: ${vlanData.tag}. Must be between 1 and 4094.`);
       }
 

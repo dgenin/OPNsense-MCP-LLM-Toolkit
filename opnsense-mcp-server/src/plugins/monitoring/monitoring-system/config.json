@@ -14,7 +14,7 @@
   "config": {
     "metricsInterval": 10000,
     "alertThresholds": {
-      "cpu": 80,
+      "cpu": 85,
       "memory": 90,
       "disk": 85
     },
