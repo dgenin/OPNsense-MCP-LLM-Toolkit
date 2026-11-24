@@ -149,6 +149,14 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
   let config: ServerConfig;
   if (loadedConfig) {
     config = expandEnvVars(loadedConfig) as ServerConfig;
+    if (process.env.PLUGINS_DISABLED) {
+      const envDisabled = process.env.PLUGINS_DISABLED.split(',').map((s) => s.trim());
+      config.plugins.disabled = [...(config.plugins.disabled || []), ...envDisabled];
+    }
+    if (process.env.PLUGINS_ENABLED) {
+      const envEnabled = process.env.PLUGINS_ENABLED.split(',').map((s) => s.trim());
+      config.plugins.enabled = envEnabled;
+    }
     if (config.plugins?.directory) {
       try {
         await access(resolve(config.plugins.directory));
@@ -190,6 +198,9 @@ export async function loadConfiguration(configPath?: string): Promise<ServerConf
         directory: process.env.PLUGINS_DIRECTORY || defaultPluginsDir,
         enabled: process.env.PLUGINS_ENABLED
           ? process.env.PLUGINS_ENABLED.split(',').map((s) => s.trim())
+          : undefined,
+        disabled: process.env.PLUGINS_DISABLED
+          ? process.env.PLUGINS_DISABLED.split(',').map((s) => s.trim())
           : undefined,
       },
       events: {
@@ -253,6 +264,7 @@ export class OPNsenseMCPServerV2 {
   private state!: ResourceStateStore;
   private healthCheckTimer?: NodeJS.Timeout;
   private isStopped: boolean = false;
+  private lastUnhealthyCount: number = -1;
 
   constructor(config: ServerConfig) {
     this.config = config;
@@ -518,7 +530,17 @@ export class OPNsenseMCPServerV2 {
         ([, status]) => !status.healthy
       );
       if (unhealthy.length > 0) {
-        this.logger.warn(`${unhealthy.length} unhealthy plugins:`, unhealthy);
+        if (unhealthy.length !== this.lastUnhealthyCount) {
+          this.lastUnhealthyCount = unhealthy.length;
+          const names = unhealthy.map(([id]) => id).join(', ');
+          this.logger.warn(
+            `${unhealthy.length} optional/unhealthy plugin(s): [${names}]. Set PLUGINS_DISABLED to disable uninstalled services.`
+          );
+        } else {
+          this.logger.debug(`${unhealthy.length} unhealthy plugins:`, unhealthy);
+        }
+      } else {
+        this.lastUnhealthyCount = 0;
       }
     }, 60000);
     this.healthCheckTimer.unref();

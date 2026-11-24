@@ -239,7 +239,7 @@ export default class FRRPlugin extends BasePlugin {
       return {
         healthy: false,
         status: 'degraded',
-        message: error instanceof Error ? error.message : 'FRR health check failed',
+        message: error instanceof Error ? error.message : 'FRR/Routing table endpoint not available',
         timestamp: new Date(),
       };
     }
@@ -247,7 +247,16 @@ export default class FRRPlugin extends BasePlugin {
 
   private async getRoutingTable(params: {} = {}): Promise<any> {
     try {
-      const response = await this.api.get('/api/diagnostics/interface/getRoutes');
+      let response: any;
+      try {
+        response = await this.api.get('/api/diagnostics/interface/getRoutes');
+      } catch {
+        try {
+          response = await this.api.post('/api/routes/routes/searchroute', { current: 1, rowCount: -1 });
+        } catch {
+          response = await this.api.get('/api/routes/gateway/status');
+        }
+      }
       const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
       const count = response?.data?.rowCount || response?.rowCount || rows.length;
 
@@ -256,7 +265,7 @@ export default class FRRPlugin extends BasePlugin {
         count,
       };
     } catch (error) {
-      this.logger.error('Error getting routing table:', error);
+      this.logger.debug('Error getting routing table:', error instanceof Error ? error.message : error);
       throw error;
     }
   }

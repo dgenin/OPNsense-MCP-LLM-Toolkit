@@ -195,7 +195,15 @@ export default class TrafficShaperPlugin extends BasePlugin {
 
   protected async onHealthCheck(): Promise<HealthStatus> {
     try {
-      await this.api.get('/api/trafficshaper/settings/searchPipes');
+      try {
+        await this.api.get('/api/trafficshaper/settings/searchPipes');
+      } catch {
+        try {
+          await this.api.post('/api/trafficshaper/settings/searchPipes', {});
+        } catch {
+          await this.api.get('/api/trafficshaper/settings/get');
+        }
+      }
       return {
         healthy: true,
         status: 'healthy',
@@ -205,7 +213,7 @@ export default class TrafficShaperPlugin extends BasePlugin {
       return {
         healthy: false,
         status: 'unhealthy',
-        message: error instanceof Error ? error.message : 'Traffic shaper health check failed',
+        message: error instanceof Error ? error.message : 'Traffic shaper service/endpoint not available',
         timestamp: new Date(),
       };
     }
@@ -221,7 +229,16 @@ export default class TrafficShaperPlugin extends BasePlugin {
 
   private async listPipes(params: {} = {}): Promise<any> {
     try {
-      const response = await this.api.get('/api/trafficshaper/settings/searchPipes');
+      let response: any;
+      try {
+        response = await this.api.get('/api/trafficshaper/settings/searchPipes');
+      } catch {
+        try {
+          response = await this.api.post('/api/trafficshaper/settings/searchPipes', { current: 1, rowCount: -1 });
+        } catch {
+          response = await this.api.get('/api/trafficshaper/settings/get');
+        }
+      }
       const rows = response?.data?.rows || response?.rows || (Array.isArray(response) ? response : []);
       const count = response?.data?.rowCount || response?.rowCount || rows.length;
       return {
@@ -229,7 +246,7 @@ export default class TrafficShaperPlugin extends BasePlugin {
         count,
       };
     } catch (error) {
-      this.logger.error('Error listing pipes:', error instanceof Error ? error.message : error);
+      this.logger.debug('Error listing pipes:', error instanceof Error ? error.message : error);
       throw error;
     }
   }
