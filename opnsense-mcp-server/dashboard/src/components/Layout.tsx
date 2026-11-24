@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
 import { Activity, Settings, List, Server } from 'lucide-react';
 
@@ -93,17 +94,24 @@ function ConnectionStatus() {
   const [status, setStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connecting');
 
   useEffect(() => {
-    fetch('/api/system/status')
-      .then(() => setStatus('connected'))
-      .catch(() => setStatus('disconnected'));
-
-    const interval = setInterval(() => {
+    let isMounted = true;
+    const checkStatus = () => {
       fetch('/api/system/status')
-        .then(() => setStatus('connected'))
-        .catch(() => setStatus('disconnected'));
-    }, 30000);
+        .then((res) => {
+          if (isMounted) setStatus(res.ok ? 'connected' : 'disconnected');
+        })
+        .catch(() => {
+          if (isMounted) setStatus('disconnected');
+        });
+    };
 
-    return () => clearInterval(interval);
+    checkStatus();
+    const interval = setInterval(checkStatus, 30000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
   }, []);
 
   return (

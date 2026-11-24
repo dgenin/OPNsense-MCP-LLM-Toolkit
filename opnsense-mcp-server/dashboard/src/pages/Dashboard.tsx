@@ -4,6 +4,16 @@ import { useSSE } from '../hooks/useSSE';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { formatDistanceToNow } from 'date-fns';
 
+const formatEventTime = (timestamp: any): string => {
+  try {
+    const d = timestamp instanceof Date ? timestamp : new Date(timestamp);
+    if (isNaN(d.getTime())) return 'just now';
+    return formatDistanceToNow(d, { addSuffix: true });
+  } catch {
+    return 'just now';
+  }
+};
+
 export default function Dashboard() {
   const { events } = useSSE('/sse/events');
 
@@ -11,6 +21,7 @@ export default function Dashboard() {
     queryKey: ['system', 'status'],
     queryFn: async () => {
       const res = await fetch('/api/system/status');
+      if (!res.ok) return null;
       return res.json();
     },
     refetchInterval: 30000,
@@ -20,8 +31,9 @@ export default function Dashboard() {
     queryKey: ['plugins', 'stats'],
     queryFn: async () => {
       const res = await fetch('/api/plugins');
+      if (!res.ok) return [];
       const data = await res.json();
-      return data.plugins;
+      return data?.plugins || [];
     },
     refetchInterval: 60000,
   });
@@ -110,7 +122,7 @@ export default function Dashboard() {
                     {event.type}
                   </p>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {event.pluginId} • {formatDistanceToNow(event.timestamp, { addSuffix: true })}
+                    {event.pluginId} • {formatEventTime(event.timestamp)}
                   </p>
                 </div>
                 <span className={`badge ${getSeverityBadge(event.severity)}`}>

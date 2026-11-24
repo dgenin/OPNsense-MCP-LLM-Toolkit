@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 
 export interface SSEEvent {
   id: string;
@@ -10,10 +10,71 @@ export interface SSEEvent {
   data: any;
 }
 
+const KNOWN_EVENT_TYPES = [
+  'message',
+  'connected',
+  'firewall.rule.created',
+  'firewall.rule.updated',
+  'firewall.rule.deleted',
+  'firewall.rule.toggled',
+  'firewall.rules.reloaded',
+  'firewall.alias.created',
+  'firewall.alias.updated',
+  'firewall.alias.deleted',
+  'firewall.aliases.reloaded',
+  'nat.mode.updated',
+  'nat.port_forward.created',
+  'nat.port_forward.deleted',
+  'network.vlan.created',
+  'network.vlan.deleted',
+  'vpn.tunnel.connected',
+  'vpn.tunnel.disconnected',
+  'vpn.openvpn.started',
+  'vpn.openvpn.stopped',
+  'vpn.openvpn.session.connected',
+  'vpn.openvpn.session.disconnected',
+  'vpn.wireguard.server.created',
+  'vpn.wireguard.server.deleted',
+  'vpn.wireguard.client.created',
+  'vpn.wireguard.client.deleted',
+  'ids.alert',
+  'security.ids.alert',
+  'ids.rules.updated',
+  'ids.ip.blocked',
+  'cert.imported',
+  'cert.deleted',
+  'cert.letsencrypt.requested',
+  'cert.letsencrypt.renewed',
+  'security.cert.expiring',
+  'monitor.cpu.high',
+  'monitor.memory.high',
+  'monitor.disk.high',
+  'dhcp.static_mapping.created',
+  'dhcp.static_mapping.deleted',
+  'dns.override.created',
+  'dns.override.deleted',
+  'dns.domains.blocked',
+  'traffic.pipe.created',
+  'traffic.pipe.updated',
+  'traffic.pipe.deleted',
+  'traffic.queue.created',
+  'traffic.queue.deleted',
+  'traffic.rule.created',
+  'traffic.rule.deleted',
+  'traffic.changes.applied',
+  'backup.created',
+  'backup.restored',
+  'service.started',
+  'service.stopped',
+  'service.restarted',
+];
+
 export function useSSE(url: string, filter?: { types?: string[]; severity?: string[] }) {
   const [events, setEvents] = useState<SSEEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const filterKey = useMemo(() => JSON.stringify(filter), [filter]);
 
   useEffect(() => {
     // Build URL with query parameters
@@ -38,39 +99,41 @@ export function useSSE(url: string, filter?: { types?: string[]; severity?: stri
       setError('Connection lost');
     };
 
-    // Listen for all event types
     const handleEvent = (e: MessageEvent) => {
       try {
-        const data = JSON.parse(e.data);
+        const rawData = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        const ts = rawData.timestamp ? new Date(rawData.timestamp) : new Date();
+        const safeTs = isNaN(ts.getTime()) ? new Date() : ts;
+
         const event: SSEEvent = {
-          id: data.id || e.lastEventId,
-          type: e.type,
-          timestamp: new Date(data.timestamp),
-          pluginId: data.pluginId,
-          severity: data.severity,
-          source: data.source,
-          data: data.data,
+          id: rawData.id || e.lastEventId || `event-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+          type: e.type || rawData.type || 'message',
+          timestamp: safeTs,
+          pluginId: rawData.pluginId || rawData.source || 'system',
+          severity: rawData.severity || 'info',
+          source: rawData.source,
+          data: rawData.data !== undefined ? rawData.data : rawData,
         };
 
-        setEvents(prev => [event, ...prev].slice(0, 1000)); // Keep last 1000 events
+        setEvents(prev => [event, ...prev].slice(0, 1000));
       } catch (err) {
         console.error('Error parsing SSE event:', err);
       }
     };
 
-    // Listen to all possible event types
-    eventSource.addEventListener('message', handleEvent);
-    eventSource.addEventListener('firewall.rule.created', handleEvent);
-    eventSource.addEventListener('firewall.rule.updated', handleEvent);
-    eventSource.addEventListener('vpn.tunnel.connected', handleEvent);
-    eventSource.addEventListener('ids.alert', handleEvent);
-    eventSource.addEventListener('connected', handleEvent);
+    eventSource.onmessage = handleEvent;
+    for (const evtType of KNOWN_EVENT_TYPES) {
+      eventSource.addEventListener(evtType, handleEvent);
+    }
 
     return () => {
       eventSource.close();
+      for (const evtType of KNOWN_EVENT_TYPES) {
+        eventSource.removeEventListener(evtType, handleEvent);
+      }
       setConnected(false);
     };
-  }, [url, filter]);
+  }, [url, filterKey]);
 
   const clearEvents = useCallback(() => {
     setEvents([]);

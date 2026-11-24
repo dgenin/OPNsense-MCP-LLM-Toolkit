@@ -4,8 +4,10 @@
  * Provides HTTP endpoints for SSE event streaming and MCP communication
  */
 
-import express, { type Request, type Response } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
+import fs from 'fs';
+import path from 'path';
 import { randomUUID } from 'crypto';
 import type { EventBus } from '../event-bus/bus.js';
 import type { Logger } from '../../utils/logger.js';
@@ -118,6 +120,18 @@ export class SSEServer {
     // SSE client management
     this.app.get('/api/sse/clients', this.handleListClients.bind(this));
     this.app.get('/api/sse/stats', this.handleSSEStats.bind(this));
+
+    // Serve static dashboard if built
+    const dashboardDist = path.resolve(process.cwd(), 'dashboard/dist');
+    if (fs.existsSync(dashboardDist)) {
+      this.app.use(express.static(dashboardDist));
+      this.app.use((req: Request, res: Response, next: NextFunction) => {
+        if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/sse') || req.path.startsWith('/health')) {
+          return next();
+        }
+        res.sendFile(path.join(dashboardDist, 'index.html'));
+      });
+    }
   }
 
   /**
