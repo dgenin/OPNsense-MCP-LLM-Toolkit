@@ -93,7 +93,7 @@ export class PluginLoader {
       const config: PluginConfig = JSON.parse(configContent);
 
       // Check if plugin is enabled
-      if (!this.isPluginEnabled(config.metadata.id)) {
+      if (config.metadata.enabled === false || !this.isPluginEnabled(config.metadata.id)) {
         this.logger.debug(`Plugin ${config.metadata.id} is disabled`);
         return null;
       }

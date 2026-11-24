@@ -6,7 +6,7 @@
     "description": "Nginx reverse proxy and web server management",
     "category": "proxy",
     "author": "OPNsense MCP Team",
-    "enabled": true,
+    "enabled": false,
     "tags": ["proxy", "nginx", "http", "reverse-proxy"],
     "homepage": "https://github.com/vespo92/OPNSenseMCP",
     "license": "MIT"

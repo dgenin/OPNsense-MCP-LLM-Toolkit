@@ -195,7 +195,7 @@ export default class TrafficShaperPlugin extends BasePlugin {
 
   protected async onHealthCheck(): Promise<HealthStatus> {
     try {
-      await this.listPipes({});
+      await this.api.get('/api/trafficshaper/settings/searchPipes');
       return {
         healthy: true,
         status: 'healthy',
@@ -229,7 +229,7 @@ export default class TrafficShaperPlugin extends BasePlugin {
         count,
       };
     } catch (error) {
-      this.logger.error('Error listing pipes:', error);
+      this.logger.error('Error listing pipes:', error instanceof Error ? error.message : error);
       throw error;
     }
   }

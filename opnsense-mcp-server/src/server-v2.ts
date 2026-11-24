@@ -252,6 +252,7 @@ export class OPNsenseMCPServerV2 {
   private cache!: MCPCacheManager;
   private state!: ResourceStateStore;
   private healthCheckTimer?: NodeJS.Timeout;
+  private isStopped: boolean = false;
 
   constructor(config: ServerConfig) {
     this.config = config;
@@ -438,6 +439,14 @@ export class OPNsenseMCPServerV2 {
     // Connect transport
     if (this.config.server.transport === 'stdio') {
       this.stdioTransport = new StdioServerTransport();
+      this.stdioTransport.onclose = () => {
+        this.stdioTransport = undefined;
+        this.stop().finally(() => process.exit(0));
+      };
+      process.stdin.on('close', () => {
+        this.stdioTransport = undefined;
+        this.stop().finally(() => process.exit(0));
+      });
       await this.mcpCore.connect(this.stdioTransport);
       this.logger.info('OPNsense MCP server connected via stdio transport');
     } else if (this.config.server.transport === 'sse') {
@@ -460,6 +469,8 @@ export class OPNsenseMCPServerV2 {
    * Stop server gracefully
    */
   async stop(): Promise<void> {
+    if (this.isStopped) return;
+    this.isStopped = true;
     this.logger.info('Stopping OPNsense MCP Server v2.0');
 
     // Stop health check timer
@@ -481,7 +492,11 @@ export class OPNsenseMCPServerV2 {
 
     // Close primary MCP Server Core
     if (this.mcpCore) {
-      await this.mcpCore.close();
+      try {
+        await this.mcpCore.close();
+      } catch {
+        // Ignore transport closure errors if already closing
+      }
     }
 
     // Stop all plugins
@@ -506,6 +521,7 @@ export class OPNsenseMCPServerV2 {
         this.logger.warn(`${unhealthy.length} unhealthy plugins:`, unhealthy);
       }
     }, 60000);
+    this.healthCheckTimer.unref();
   }
 
   /**
@@ -611,7 +627,10 @@ if (isDirectExecution()) {
       const server = await createServer();
       await server.start();
 
+      let isShuttingDown = false;
       const shutdown = async (signal: string) => {
+        if (isShuttingDown) return;
+        isShuttingDown = true;
         console.error(`\nReceived ${signal}, shutting down gracefully...`);
         await server.stop();
         process.exit(0);
