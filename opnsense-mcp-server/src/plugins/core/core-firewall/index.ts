@@ -417,34 +417,40 @@ export default class FirewallPlugin extends BasePlugin {
       if (!fetched) {
         try {
           const response = await this.api.get('/api/firewall/filter/get');
-          const rulesObj = response?.filter?.rules?.rule || response?.data?.filter?.rules?.rule;
-          if (rulesObj && typeof rulesObj === 'object') {
-            rules = Object.entries(rulesObj).map(([uuid, rule]: [string, any]) => ({
-              uuid,
-              enabled: typeof rule.enabled === 'string' ? rule.enabled : (rule.enabled ? '1' : '0'),
-              sequence: rule.sequence,
-              action: typeof rule.action === 'object'
-                ? (Object.keys(rule.action).find((k) => rule.action[k].selected === 1) || 'pass')
-                : (rule.action || 'pass'),
-              quick: typeof rule.quick === 'string' ? rule.quick : (rule.quick !== undefined ? String(rule.quick) : '1'),
-              interface: typeof rule.interface === 'object'
-                ? (Object.keys(rule.interface).find((k) => rule.interface[k].selected === 1) || '')
-                : (rule.interface || ''),
-              direction: typeof rule.direction === 'object'
-                ? (Object.keys(rule.direction).find((k) => rule.direction[k].selected === 1) || 'in')
-                : (rule.direction || 'in'),
-              ipprotocol: typeof rule.ipprotocol === 'object'
-                ? (Object.keys(rule.ipprotocol).find((k) => rule.ipprotocol[k].selected === 1) || 'inet')
-                : (rule.ipprotocol || 'inet'),
-              protocol: typeof rule.protocol === 'object'
-                ? (Object.keys(rule.protocol).find((k) => rule.protocol[k].selected === 1) || 'any')
-                : (rule.protocol || 'any'),
-              source_net: typeof rule.source_net === 'string' ? rule.source_net : (rule.source_net?.network || 'any'),
-              source_port: typeof rule.source_port === 'string' ? rule.source_port : '',
-              destination_net: typeof rule.destination_net === 'string' ? rule.destination_net : (rule.destination_net?.network || 'any'),
-              destination_port: typeof rule.destination_port === 'string' ? rule.destination_port : '',
-              description: typeof rule.description === 'string' ? rule.description : '',
-            }));
+          const filterData = response?.filter || response?.data?.filter;
+          if (filterData && typeof filterData === 'object') {
+            const rulesObj = filterData?.rules?.rule || filterData?.rules;
+            if (rulesObj && typeof rulesObj === 'object' && !Array.isArray(rulesObj)) {
+              const entries = Object.entries(rulesObj).filter(([k]) => k !== 'rule');
+              rules = entries.map(([uuid, rule]: [string, any]) => ({
+                uuid,
+                enabled: typeof rule.enabled === 'string' ? rule.enabled : (rule.enabled ? '1' : '0'),
+                sequence: rule.sequence,
+                action: typeof rule.action === 'object'
+                  ? (Object.keys(rule.action).find((k) => rule.action[k].selected === 1) || 'pass')
+                  : (rule.action || 'pass'),
+                quick: typeof rule.quick === 'string' ? rule.quick : (rule.quick !== undefined ? String(rule.quick) : '1'),
+                interface: typeof rule.interface === 'object'
+                  ? (Object.keys(rule.interface).find((k) => rule.interface[k].selected === 1) || '')
+                  : (rule.interface || ''),
+                direction: typeof rule.direction === 'object'
+                  ? (Object.keys(rule.direction).find((k) => rule.direction[k].selected === 1) || 'in')
+                  : (rule.direction || 'in'),
+                ipprotocol: typeof rule.ipprotocol === 'object'
+                  ? (Object.keys(rule.ipprotocol).find((k) => rule.ipprotocol[k].selected === 1) || 'inet')
+                  : (rule.ipprotocol || 'inet'),
+                protocol: typeof rule.protocol === 'object'
+                  ? (Object.keys(rule.protocol).find((k) => rule.protocol[k].selected === 1) || 'any')
+                  : (rule.protocol || 'any'),
+                source_net: typeof rule.source_net === 'string' ? rule.source_net : (rule.source_net?.network || 'any'),
+                source_port: typeof rule.source_port === 'string' ? rule.source_port : '',
+                destination_net: typeof rule.destination_net === 'string' ? rule.destination_net : (rule.destination_net?.network || 'any'),
+                destination_port: typeof rule.destination_port === 'string' ? rule.destination_port : '',
+                description: typeof rule.description === 'string' ? rule.description : '',
+              }));
+            } else if (Array.isArray(rulesObj)) {
+              rules = rulesObj;
+            }
             fetched = true;
           }
         } catch {

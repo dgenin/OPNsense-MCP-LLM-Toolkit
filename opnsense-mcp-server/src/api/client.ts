@@ -37,7 +37,10 @@ export class OPNSenseAPIClient {
     
     // OPNsense enforces HTTPS by default. Following HTTP 301 redirects drops Basic Auth in Axios,
     // which leads to receiving an HTML login page instead of API JSON.
-    let host = this.config.host;
+    let host = this.config.host.replace(/\/+$/, '');
+    if (host.endsWith('/api')) {
+      host = host.slice(0, -4);
+    }
     if (host.startsWith('http://') && this.config.verifySsl === false) {
       host = host.replace('http://', 'https://');
     }
@@ -181,11 +184,39 @@ export class OPNSenseAPIClient {
   }
 
   /**
+   * Normalizes an API path by removing leading '/api' or 'api'
+   * since baseURL already includes '/api'.
+   */
+  public normalizePath(path: string): string {
+    if (!path) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return path;
+    }
+    let p = path;
+    if (p.startsWith('/api/')) {
+      p = p.slice(4);
+    } else if (p.startsWith('api/')) {
+      p = p.slice(3);
+    } else if (p === '/api' || p === 'api') {
+      return '';
+    }
+    return p.startsWith('/') ? p : `/${p}`;
+  }
+
+  /**
+   * Get the configured baseURL
+   */
+  public getBaseURL(): string {
+    return (this.axios.defaults.baseURL as string) || '';
+  }
+
+  /**
    * GET request - NO Content-Type header for OPNsense compatibility
    */
   async get<T = any>(path: string): Promise<T> {
+    const normPath = this.normalizePath(path);
     const startTime = Date.now();
-    const response = await this.axios.get(path, {
+    const response = await this.axios.get(normPath, {
       headers: {
         'Accept': 'application/json'
         // NO Content-Type header for GET requests!
@@ -229,8 +260,9 @@ export class OPNSenseAPIClient {
    * POST request - WITH Content-Type header
    */
   async post<T = any>(path: string, data: any = {}): Promise<T> {
+    const normPath = this.normalizePath(path);
     const startTime = Date.now();
-    const response = await this.axios.post(path, data, {
+    const response = await this.axios.post(normPath, data, {
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json'
@@ -274,8 +306,9 @@ export class OPNSenseAPIClient {
    * PUT request - WITH Content-Type header
    */
   async put<T = any>(path: string, data: any = {}): Promise<T> {
+    const normPath = this.normalizePath(path);
     const startTime = Date.now();
-    const response = await this.axios.put(path, data, {
+    const response = await this.axios.put(normPath, data, {
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json'
@@ -309,8 +342,9 @@ export class OPNSenseAPIClient {
    * DELETE request
    */
   async delete<T = any>(path: string): Promise<T> {
+    const normPath = this.normalizePath(path);
     const startTime = Date.now();
-    const response = await this.axios.delete(path, {
+    const response = await this.axios.delete(normPath, {
       headers: {
         'Accept': 'application/json'
       }
