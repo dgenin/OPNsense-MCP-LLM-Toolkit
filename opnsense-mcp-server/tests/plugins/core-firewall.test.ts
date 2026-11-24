@@ -57,6 +57,35 @@ describe('Core Firewall Plugin', () => {
       expect(lanOnly.rules[0].uuid).toBe('r1');
     });
 
+    it('falls back to /api/firewall/filter/get when searchRule returns 404', async () => {
+      mockApi.mockGet('/api/firewall/filter/searchRule', () => {
+        const err: any = new Error('Endpoint not found');
+        err.statusCode = 404;
+        throw err;
+      });
+      mockApi.mockGet('/api/firewall/filter/get', {
+        filter: {
+          rules: {
+            rule: {
+              'uuid-fallback-1': {
+                enabled: '1',
+                sequence: '1',
+                interface: 'lan',
+                action: 'pass',
+                description: 'Fallback rule 1',
+              },
+            },
+          },
+        },
+      });
+
+      const listTool = plugin.getTools().find((t) => t.name === 'firewall_list_rules');
+      const res = await listTool!.handler({});
+      expect(res.count).toBe(1);
+      expect(res.rules[0].uuid).toBe('uuid-fallback-1');
+      expect(res.rules[0].description).toBe('Fallback rule 1');
+    });
+
     it('creates rule and honors deferred apply flag', async () => {
       mockApi.mockPost('/api/firewall/filter/addRule', { result: 'saved', uuid: 'new-uuid' });
       let applyCalled = false;
