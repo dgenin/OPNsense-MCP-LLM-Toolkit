@@ -22,6 +22,7 @@ export class EventBus extends EventEmitter {
   private subscriptions = new Map<string, EventSubscription>();
   private eventHistory: Event[] = [];
   private config: EventStreamConfig;
+  private cleanupTimer?: NodeJS.Timeout;
 
   constructor(config?: Partial<EventStreamConfig>) {
     super();
@@ -244,18 +245,23 @@ export class EventBus extends EventEmitter {
    * Start cleanup interval to remove old events
    */
   private startCleanup(): void {
-    setInterval(() => {
+    this.cleanupTimer = setInterval(() => {
       const cutoff = Date.now() - this.config.retention;
       this.eventHistory = this.eventHistory.filter(
         event => event.timestamp.getTime() > cutoff
       );
     }, 60000); // Run every minute
+    this.cleanupTimer.unref();
   }
 
   /**
    * Shutdown event bus
    */
   public async shutdown(): Promise<void> {
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = undefined;
+    }
     this.subscriptions.clear();
     this.eventHistory = [];
     this.removeAllListeners();

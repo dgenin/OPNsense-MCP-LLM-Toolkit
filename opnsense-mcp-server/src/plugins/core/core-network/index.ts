@@ -428,7 +428,16 @@ export default class NetworkPlugin extends BasePlugin {
 
   private async listInterfaces(params: any = {}): Promise<{ interfaces: any[]; count: number }> {
     try {
-      const response = await this.api.get('/api/interfaces/overview/list');
+      let response: any;
+      try {
+        response = await this.api.get('/api/interfaces/overview/list');
+      } catch {
+        try {
+          response = await this.api.get('/api/interfaces/overview/export');
+        } catch {
+          response = await this.api.get('/api/interfaces/overview/interfacesInfo');
+        }
+      }
       let interfaces: any[] = [];
 
       if (Array.isArray(response)) {

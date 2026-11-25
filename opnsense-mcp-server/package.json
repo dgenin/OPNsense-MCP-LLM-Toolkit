@@ -18,6 +18,7 @@
     "start": "node dist/server-v2.js",
     "dev": "tsx src/server-v2.ts",
     "test": "vitest run",
+    "test:live": "RUN_LIVE_TESTS=true vitest run tests/live/all-mcp-tools.live.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:integration": "tsx test-suite/firewall-rules.test.ts",

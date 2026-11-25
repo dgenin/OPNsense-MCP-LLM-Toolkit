@@ -666,13 +666,24 @@ export default class FirewallPlugin extends BasePlugin {
       const { apply = true, uuid } = params;
       const response = await this.api.post(`/api/firewall/filter/toggleRule/${uuid}`);
       const result = response?.data?.result || response?.result;
+      const changed = response?.data?.changed ?? response?.changed;
+      const status = response?.data?.status || response?.status;
 
-      if (result === 'saved') {
+      if (
+        result === 'saved' ||
+        result === 'Enabled' ||
+        result === 'Disabled' ||
+        changed === true ||
+        status === 'ok'
+      ) {
         if (apply) {
           await this.applyChanges({});
         }
 
-        const enabled = response?.data?.enabled ?? response?.enabled;
+        const enabled =
+          response?.data?.enabled ??
+          response?.enabled ??
+          (result === 'Enabled' ? '1' : result === 'Disabled' ? '0' : undefined);
 
         // Emit event
         this.emit('firewall.rule.toggled', {
