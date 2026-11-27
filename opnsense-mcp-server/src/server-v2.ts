@@ -319,6 +319,7 @@ export class OPNsenseMCPServerV2 {
     this.mcpCore = new MCPServerCore(this.registry, {
       name: 'opnsense-mcp',
       version: '2.0.0',
+      eventBus: this.eventBus,
     });
 
     // Initialize SSE Server & transport if transport === 'sse'

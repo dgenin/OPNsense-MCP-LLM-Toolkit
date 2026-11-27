@@ -19,6 +19,8 @@ import {
   ErrorCode,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { PluginRegistry } from '../plugin-system/registry.js';
+import type { EventBus } from '../event-bus/bus.js';
+import { EventSeverity } from '../types/events.js';
 
 /**
  * Options for configuring MCPServerCore
@@ -26,6 +28,7 @@ import type { PluginRegistry } from '../plugin-system/registry.js';
 export interface MCPServerCoreOptions {
   name?: string;
   version?: string;
+  eventBus?: EventBus;
   capabilities?: {
     tools?: Record<string, any>;
     resources?: Record<string, any>;
@@ -171,8 +174,16 @@ export class MCPServerCore {
         throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${rawName}`);
       }
 
+      const startTime = Date.now();
       try {
         const result = await toolEntry.tool.handler(args);
+        this.options.eventBus?.createEvent(
+          'mcp.tool.called' as any,
+          toolEntry.plugin.metadata.id,
+          { tool: normalizedName, durationMs: Date.now() - startTime },
+          EventSeverity.INFO,
+          'mcp'
+        );
         if (result && typeof result === 'object' && Array.isArray(result.content)) {
           return result;
         }
@@ -188,13 +199,18 @@ export class MCPServerCore {
           ],
         };
       } catch (error) {
+        const errMsg = error instanceof Error ? error.message : String(error);
+        this.options.eventBus?.createEvent(
+          'mcp.tool.failed' as any,
+          toolEntry.plugin.metadata.id,
+          { tool: normalizedName, error: errMsg, durationMs: Date.now() - startTime },
+          EventSeverity.ERROR,
+          'mcp'
+        );
         if (error instanceof McpError) {
           throw error;
         }
-        throw new McpError(
-          ErrorCode.InternalError,
-          error instanceof Error ? error.message : String(error)
-        );
+        throw new McpError(ErrorCode.InternalError, errMsg);
       }
     });
 

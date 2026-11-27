@@ -13,6 +13,17 @@ export interface SSEEvent {
 const KNOWN_EVENT_TYPES = [
   'message',
   'connected',
+  'mcp.tool.called',
+  'mcp.tool.failed',
+  'metrics.collected',
+  'plugin.loaded',
+  'plugin.started',
+  'plugin.stopped',
+  'plugin.health.changed',
+  'firewall.metrics.collected',
+  'ids.metrics.collected',
+  'vpn.metrics.collected',
+  'dhcp.reconfigured',
   'firewall.rule.created',
   'firewall.rule.updated',
   'firewall.rule.deleted',
@@ -77,6 +88,45 @@ export function useSSE(url: string, filter?: { types?: string[]; severity?: stri
   const filterKey = useMemo(() => JSON.stringify(filter), [filter]);
 
   useEffect(() => {
+    let isMounted = true;
+
+    // Seed initial history so events emitted prior to opening the dashboard are visible
+    const historyParams = new URLSearchParams({ limit: '100' });
+    if (filter?.types) {
+      filter.types.forEach(type => historyParams.append('types', type));
+    }
+    if (filter?.severity) {
+      filter.severity.forEach(sev => historyParams.append('severities', sev));
+    }
+
+    fetch(`/api/events/history?${historyParams}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(payload => {
+        if (!isMounted || !Array.isArray(payload?.events)) return;
+        const historical: SSEEvent[] = payload.events
+          .map((raw: any) => {
+            const ts = raw.timestamp ? new Date(raw.timestamp) : new Date();
+            return {
+              id: raw.id || `hist-${Math.random().toString(36).substr(2, 8)}`,
+              type: raw.type || 'message',
+              timestamp: isNaN(ts.getTime()) ? new Date() : ts,
+              pluginId: raw.pluginId || raw.source || 'system',
+              severity: raw.severity || 'info',
+              source: raw.source,
+              data: raw.data,
+            };
+          })
+          .reverse();
+        setEvents(prev => {
+          const seen = new Set(prev.map(e => e.id));
+          const merged = [...prev, ...historical.filter(e => !seen.has(e.id))];
+          return merged.slice(0, 1000);
+        });
+      })
+      .catch(() => {
+        // Ignore history fetch failure if SSE server is offline
+      });
+
     // Build URL with query parameters
     const params = new URLSearchParams();
     if (filter?.types) {
@@ -115,7 +165,10 @@ export function useSSE(url: string, filter?: { types?: string[]; severity?: stri
           data: rawData.data !== undefined ? rawData.data : rawData,
         };
 
-        setEvents(prev => [event, ...prev].slice(0, 1000));
+        setEvents(prev => {
+          if (prev.some(existing => existing.id === event.id)) return prev;
+          return [event, ...prev].slice(0, 1000);
+        });
       } catch (err) {
         console.error('Error parsing SSE event:', err);
       }
@@ -127,6 +180,7 @@ export function useSSE(url: string, filter?: { types?: string[]; severity?: stri
     }
 
     return () => {
+      isMounted = false;
       eventSource.close();
       for (const evtType of KNOWN_EVENT_TYPES) {
         eventSource.removeEventListener(evtType, handleEvent);
