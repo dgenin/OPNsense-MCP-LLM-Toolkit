@@ -15,6 +15,7 @@ import {
   type PluginMetadata,
 } from '../../src/core/types/plugin.js';
 import { Logger, LogLevel } from '../../src/utils/logger.js';
+import { EventBus } from '../../src/core/event-bus/bus.js';
 import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
@@ -424,6 +425,52 @@ describe('MCPServerCore Protocol Bridge', () => {
       );
       expect(handler1).toBeDefined();
       expect(handler2).toBeDefined();
+    });
+
+    it('emits mcp.tool.called and mcp.tool.failed events to eventBus', async () => {
+      const eventBus = new EventBus();
+      const okTool: MCPTool = {
+        name: 'dhcp_list_leases',
+        description: 'List leases',
+        inputSchema: { type: 'object', properties: {} },
+        handler: async () => ({ leases: [] }),
+      };
+      const failTool: MCPTool = {
+        name: 'network_fail_test',
+        description: 'Failing tool',
+        inputSchema: { type: 'object', properties: {} },
+        handler: async () => {
+          throw new Error('boom');
+        },
+      };
+
+      const plugin = new MockTestPlugin('events-plugin', { tools: [okTool, failTool] });
+      registry.register(plugin, {});
+      registry.getEntry('events-plugin')!.state = PluginState.RUNNING;
+
+      mcpCore = new MCPServerCore(registry, { eventBus });
+      const isolatedServer = mcpCore.createServer();
+      const callHandler = (isolatedServer as any)._requestHandlers.get(
+        CallToolRequestSchema.shape.method.value
+      );
+
+      await callHandler({
+        method: 'tools/call',
+        params: { name: 'dhcp_list_leases', arguments: {} },
+      });
+
+      await expect(
+        callHandler({
+          method: 'tools/call',
+          params: { name: 'network_fail_test', arguments: {} },
+        })
+      ).rejects.toThrow('boom');
+
+      const history = eventBus.getHistory();
+      expect(history.some((e) => e.type === 'mcp.tool.called' && e.data?.tool === 'dhcp_list_leases')).toBe(true);
+      expect(history.some((e) => e.type === 'mcp.tool.failed' && e.data?.tool === 'network_fail_test')).toBe(true);
+
+      await eventBus.shutdown();
     });
   });
 });

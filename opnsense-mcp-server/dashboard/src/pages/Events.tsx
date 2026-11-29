@@ -126,9 +126,9 @@ export default function Events() {
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                  {event.pluginId} • {event.source} • {formatDistanceToNow(event.timestamp, { addSuffix: true })}
+                  {event.pluginId} • {event.source} • {event.timestamp instanceof Date && !isNaN(event.timestamp.getTime()) ? formatDistanceToNow(event.timestamp, { addSuffix: true }) : 'just now'}
                 </p>
-                {Object.keys(event.data).length > 0 && (
+                {event.data && typeof event.data === 'object' && Object.keys(event.data).length > 0 && (
                   <details className="text-xs">
                     <summary className="cursor-pointer text-blue-600 dark:text-blue-400 hover:underline">
                       View data

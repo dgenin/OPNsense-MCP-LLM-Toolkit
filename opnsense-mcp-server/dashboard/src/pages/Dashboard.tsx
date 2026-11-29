@@ -109,7 +109,10 @@ export default function Dashboard() {
         <div className="card">
           <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Recent Events</h2>
           <div className="space-y-2 max-h-96 overflow-y-auto">
-            {events.slice(0, 10).map((event) => (
+            {events
+              .filter((e) => e.severity !== 'debug')
+              .slice(0, 15)
+              .map((event) => (
               <div
                 key={event.id}
                 className="flex items-start space-x-3 p-3 rounded-lg bg-gray-50 dark:bg-gray-700/50"

@@ -114,6 +114,7 @@ export class MCPServerCore {
     this.options = {
       name: options.name || 'opnsense-mcp',
       version: options.version || '2.0.0',
+      eventBus: options.eventBus,
       capabilities: options.capabilities || {
         tools: {},
         resources: {},

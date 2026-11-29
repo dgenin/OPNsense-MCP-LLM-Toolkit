@@ -16,6 +16,7 @@ const KNOWN_EVENT_TYPES = [
   'mcp.tool.called',
   'mcp.tool.failed',
   'metrics.collected',
+  'monitor.metrics.collected',
   'plugin.loaded',
   'plugin.started',
   'plugin.stopped',
@@ -96,7 +97,7 @@ export function useSSE(url: string, filter?: { types?: string[]; severity?: stri
       filter.types.forEach(type => historyParams.append('types', type));
     }
     if (filter?.severity) {
-      filter.severity.forEach(sev => historyParams.append('severities', sev));
+      filter.severity.forEach(sev => historyParams.append('severity', sev));
     }
 
     fetch(`/api/events/history?${historyParams}`)
