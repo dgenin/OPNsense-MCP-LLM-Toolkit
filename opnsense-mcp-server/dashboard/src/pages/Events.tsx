@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSSE } from '../hooks/useSSE';
+import { isMonitoringSystemEvent, useSilenceMonitoring } from '../hooks/useSilenceMonitoring';
+import { SilenceMonitoringButton } from '../components/SilenceMonitoringButton';
 import { AlertTriangle, Filter, Download, Trash2 } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 
@@ -7,6 +9,18 @@ export default function Events() {
   const [filter, setFilter] = useState<{ severity?: string[] }>({});
   const { events, connected, clearEvents } = useSSE('/sse/events', filter);
   const [selectedSeverity, setSelectedSeverity] = useState<string[]>([]);
+  const { silenceMonitoring, toggleSilenceMonitoring } = useSilenceMonitoring();
+
+  const { visibleEvents, silencedCount } = useMemo(() => {
+    if (!silenceMonitoring) {
+      return { visibleEvents: events, silencedCount: 0 };
+    }
+    const filtered = events.filter(e => !isMonitoringSystemEvent(e));
+    return {
+      visibleEvents: filtered,
+      silencedCount: events.length - filtered.length,
+    };
+  }, [events, silenceMonitoring]);
 
   const toggleSeverity = (severity: string) => {
     const newSelected = selectedSeverity.includes(severity)
@@ -20,7 +34,7 @@ export default function Events() {
   const exportEvents = () => {
     const csv = [
       ['Timestamp', 'Type', 'Plugin', 'Severity', 'Source', 'Data'].join(','),
-      ...events.map(e => [
+      ...visibleEvents.map(e => [
         format(e.timestamp, 'yyyy-MM-dd HH:mm:ss'),
         e.type,
         e.pluginId,
@@ -65,6 +79,11 @@ export default function Events() {
             <span className="font-medium text-gray-900 dark:text-white">Filters</span>
           </div>
           <div className="flex items-center space-x-2">
+            <SilenceMonitoringButton
+              silenced={silenceMonitoring}
+              onToggle={toggleSilenceMonitoring}
+              silencedCount={silencedCount}
+            />
             <button
               onClick={exportEvents}
               className="btn btn-secondary flex items-center space-x-2"
@@ -103,12 +122,12 @@ export default function Events() {
       <div className="card">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-            Event Stream ({events.length} events)
+            Event Stream ({visibleEvents.length} events)
           </h2>
         </div>
 
         <div className="space-y-2 max-h-[calc(100vh-400px)] overflow-y-auto">
-          {events.map((event) => (
+          {visibleEvents.map((event) => (
             <div
               key={event.id}
               className="flex items-start space-x-4 p-4 rounded-lg bg-gray-50 dark:bg-gray-700/50 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
@@ -141,7 +160,7 @@ export default function Events() {
               </div>
             </div>
           ))}
-          {events.length === 0 && (
+          {visibleEvents.length === 0 && (
             <div className="text-center py-12">
               <AlertTriangle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <p className="text-gray-500 dark:text-gray-400">
